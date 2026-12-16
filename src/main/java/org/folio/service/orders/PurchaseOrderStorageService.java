@@ -9,11 +9,14 @@ import static org.folio.rest.RestConstants.MAX_IDS_FOR_GET_RQ_15;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.folio.utils.iterators.FutureIterator;
+import org.folio.orders.utils.HelperUtils;
 import org.folio.rest.core.RestClient;
+import org.folio.rest.core.exceptions.ErrorCodes;
 import org.folio.rest.core.models.RequestContext;
 import org.folio.rest.core.models.RequestEntry;
 import org.folio.rest.jaxrs.model.CompositePurchaseOrder;
@@ -70,6 +73,17 @@ public class PurchaseOrderStorageService {
       .map(lists -> lists.stream()
         .flatMap(Collection::stream)
         .collect(toList()));
+  }
+
+  /**
+   * Loads purchase orders in batches. Unlike a query, which leaves out missing records, this fails like a request by id.
+   *
+   * @return Future of the purchase orders by id, fails with 404 if one of them does not exist
+   */
+  public Future<Map<String, PurchaseOrder>> getPurchaseOrdersMapByIds(Collection<String> orderIds, RequestContext requestContext) {
+    var uniqueIds = orderIds.stream().distinct().toList();
+    return getPurchaseOrdersByIds(uniqueIds, requestContext)
+      .map(orders -> HelperUtils.mapByIdOrThrowNotFound(uniqueIds, orders, PurchaseOrder::getId, ErrorCodes.ORDER_NOT_FOUND, "orderId"));
   }
 
   /**
