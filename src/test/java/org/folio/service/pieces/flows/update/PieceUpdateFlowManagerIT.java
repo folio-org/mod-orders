@@ -26,6 +26,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import io.vertx.core.Context;
@@ -365,7 +366,7 @@ public class PieceUpdateFlowManagerIT {
 
     assertTrue(claim(piece).succeeded());
 
-    verify(protectionService, Mockito.times(2)).isOperationRestricted(any(), eq(ProtectedOperationType.UPDATE), eq(requestContext));
+    verify(protectionService, times(2)).isOperationRestricted(any(), eq(ProtectedOperationType.UPDATE), eq(requestContext));
   }
 
   @Test
