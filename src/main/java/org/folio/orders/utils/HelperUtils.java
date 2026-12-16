@@ -12,14 +12,17 @@ import one.util.streamex.StreamEx;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.map.CaseInsensitiveMap;
 import org.apache.commons.lang3.ObjectUtils;
+import org.folio.HttpStatus;
 import org.folio.helper.BaseHelper;
 import org.folio.orders.events.handlers.MessageAddress;
+import org.folio.rest.core.exceptions.ErrorCodes;
 import org.folio.rest.core.exceptions.HttpException;
 import org.folio.rest.core.exceptions.NoInventoryRecordException;
 import org.folio.rest.core.models.RequestContext;
 import org.folio.rest.jaxrs.model.PoLine;
 import org.folio.rest.jaxrs.model.CompositePurchaseOrder;
 import org.folio.rest.jaxrs.model.Cost;
+import org.folio.rest.jaxrs.model.Parameter;
 import org.folio.rest.jaxrs.model.Piece;
 import org.folio.rest.jaxrs.model.PurchaseOrder;
 import org.folio.rest.jaxrs.model.Title;
@@ -440,6 +443,27 @@ public class HelperUtils {
     requestContext.getContext().owner()
       .eventBus()
       .send(messageAddress.address, data, deliveryOptions);
+  }
+
+  /**
+   * Maps records loaded by a query on their ids. A query leaves out missing records, so this checks that all were found.
+   *
+   * @return the records by id, the lookup ignores the case
+   * @throws HttpException 404 with the given error code and one parameter per missing id
+   */
+  public static <T> Map<String, T> mapByIdOrThrowNotFound(Collection<String> ids, Collection<T> records, Function<T, String> idGetter,
+                                                          ErrorCodes errorCode, String idParameterKey) {
+    // References to a record may be stored with upper case letters, record ids are always lower case
+    var recordsById = new CaseInsensitiveMap<String, T>();
+    records.forEach(item -> recordsById.put(idGetter.apply(item), item));
+    var missingIds = ids.stream()
+      .filter(id -> !recordsById.containsKey(id))
+      .map(id -> new Parameter().withKey(idParameterKey).withValue(id))
+      .toList();
+    if (!missingIds.isEmpty()) {
+      throw new HttpException(HttpStatus.HTTP_NOT_FOUND.toInt(), errorCode, missingIds);
+    }
+    return recordsById;
   }
 
   public static <T> T clone(Class<T> clazz, T object) {

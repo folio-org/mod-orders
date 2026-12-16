@@ -2,6 +2,7 @@ package org.folio.service.pieces.flows.update;
 
 import static io.vertx.core.Future.failedFuture;
 import static io.vertx.core.Future.succeededFuture;
+import static org.folio.rest.core.exceptions.ErrorCodes.PO_LINE_NOT_FOUND;
 import static org.folio.rest.core.exceptions.ErrorCodes.USER_HAS_NO_PERMISSIONS;
 import static org.folio.TestConfig.autowireDependencies;
 import static org.folio.TestConfig.clearServiceInteractions;
@@ -33,9 +34,13 @@ import io.vertx.core.json.JsonObject;
 import io.vertx.junit5.VertxExtension;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.folio.ApiTestSuiteIT;
 import org.folio.models.ItemStatus;
 import org.folio.models.pieces.PieceUpdateHolder;
@@ -47,6 +52,7 @@ import org.folio.rest.jaxrs.model.Eresource;
 import org.folio.rest.core.exceptions.HttpException;
 import org.folio.rest.jaxrs.model.Piece;
 import org.folio.rest.jaxrs.model.PieceBatchStatusCollection;
+import org.folio.rest.jaxrs.model.PieceCollection;
 import org.folio.rest.jaxrs.model.PoLine;
 import org.folio.rest.jaxrs.model.PurchaseOrder;
 import org.folio.rest.jaxrs.model.Title;
@@ -282,15 +288,7 @@ public class PieceUpdateFlowManagerIT {
         .when(protectionService)
         .isOperationRestricted(
             title.getAcqUnitIds(), ProtectedOperationType.UPDATE, requestContext);
-    doReturn(succeededFuture(poLine1))
-        .when(purchaseOrderLineService)
-        .getOrderLineById(poLine1.getId(), requestContext);
-    doReturn(succeededFuture(poLine2))
-        .when(purchaseOrderLineService)
-        .getOrderLineById(poLine2.getId(), requestContext);
-    doReturn(succeededFuture(purchaseOrder))
-        .when(purchaseOrderStorageService)
-        .getPurchaseOrderById(purchaseOrder.getId(), requestContext);
+    givenOrderInformation(purchaseOrder, poLine1, poLine2);
     doReturn(succeededFuture())
         .when(pieceUpdateFlowPoLineService)
         .updatePoLineCostAndProcessEncumbrances(any(), eq(requestContext));
@@ -304,6 +302,115 @@ public class PieceUpdateFlowManagerIT {
             pieceIds, receivingStatus, null, null, null, requestContext);
 
     assertTrue(result.succeeded());
+    var savedPieces = ArgumentCaptor.forClass(PieceCollection.class);
+    verify(pieceStorageService).updatePiecesBatch(savedPieces.capture(), eq(requestContext));
+    assertEquals(Set.copyOf(pieceIds), savedPieces.getValue().getPieces().stream().map(Piece::getId).collect(Collectors.toSet()));
+    assertEquals(2, savedPieces.getValue().getTotalRecords());
+    verify(pieceService).receiptConsistencyPiecePoLine(poLine1.getId(), requestContext);
+    verify(pieceService).receiptConsistencyPiecePoLine(poLine2.getId(), requestContext);
+  }
+
+  @Test
+  void shouldSavePoLinesOfOpenOneTimeOrderOnlyWhenReceiptStatusIsChanged() {
+    var purchaseOrder = openOrder(PurchaseOrder.OrderType.ONE_TIME);
+    var unchangedPoLine = poLine(purchaseOrder, PoLine.ReceiptStatus.AWAITING_RECEIPT);
+    var changedPoLine = poLine(purchaseOrder, PoLine.ReceiptStatus.AWAITING_RECEIPT);
+    var piece1 = latePiece(unchangedPoLine);
+    var piece2 = latePiece(changedPoLine);
+    var receivedPiece = latePiece(changedPoLine).withReceivingStatus(Piece.ReceivingStatus.RECEIVED);
+    givenPiecesForBatchUpdate(List.of(piece1, piece2), List.of(new Title()));
+    givenOrderInformation(purchaseOrder, unchangedPoLine, changedPoLine);
+    doReturn(succeededFuture(List.of(piece1, piece2, receivedPiece))).when(pieceStorageService).getPiecesByLineIdsByChunks(any(), eq(requestContext));
+    doReturn(succeededFuture()).when(purchaseOrderLineService).saveOrderLine(any(), any(), eq(requestContext));
+
+    var result = claim(piece1, piece2);
+
+    assertTrue(result.succeeded());
+    var savedPoLine = ArgumentCaptor.forClass(PoLine.class);
+    verify(purchaseOrderLineService).saveOrderLine(savedPoLine.capture(), any(), eq(requestContext));
+    assertEquals(changedPoLine.getId(), savedPoLine.getValue().getId());
+    assertEquals(PoLine.ReceiptStatus.PARTIALLY_RECEIVED, savedPoLine.getValue().getReceiptStatus());
+    verify(pieceStorageService).updatePiecesBatch(any(), eq(requestContext));
+    verify(pieceStorageService, never()).getPiecesByLineId(any(), any());
+    verify(pieceService).receiptConsistencyPiecePoLine(unchangedPoLine.getId(), requestContext);
+    verify(pieceService).receiptConsistencyPiecePoLine(changedPoLine.getId(), requestContext);
+  }
+
+  @Test
+  void shouldNotTriggerReceiptStatusCheckForOngoingPoLines() {
+    var purchaseOrder = openOrder(PurchaseOrder.OrderType.ONGOING);
+    var poLine = poLine(purchaseOrder, PoLine.ReceiptStatus.ONGOING);
+    var piece = latePiece(poLine);
+    givenPiecesForBatchUpdate(List.of(piece), List.of(new Title()));
+    givenOrderInformation(purchaseOrder, poLine);
+
+    assertTrue(claim(piece).succeeded());
+
+    assertEquals(Piece.ReceivingStatus.CLAIM_SENT, piece.getReceivingStatus());
+    verify(pieceStorageService).updatePiecesBatch(any(), eq(requestContext));
+    verify(pieceService, never()).receiptConsistencyPiecePoLine(any(), any());
+    verify(purchaseOrderLineService, never()).saveOrderLine(any(), any(), any());
+  }
+
+  @Test
+  void shouldCheckEachAcqUnitCombinationOnce() {
+    var unit1 = UUID.randomUUID().toString();
+    var unit2 = UUID.randomUUID().toString();
+    var purchaseOrder = openOrder(PurchaseOrder.OrderType.ONGOING);
+    var poLine = poLine(purchaseOrder, PoLine.ReceiptStatus.ONGOING);
+    var piece = latePiece(poLine);
+    givenPiecesForBatchUpdate(List.of(piece), List.of(
+      new Title().withAcqUnitIds(List.of(unit1, unit2)), new Title().withAcqUnitIds(List.of(unit2, unit1)), new Title().withAcqUnitIds(List.of(unit1))));
+    givenOrderInformation(purchaseOrder, poLine);
+
+    assertTrue(claim(piece).succeeded());
+
+    verify(protectionService, Mockito.times(2)).isOperationRestricted(any(), eq(ProtectedOperationType.UPDATE), eq(requestContext));
+  }
+
+  @Test
+  void shouldNotWriteAnythingWhenPoLineIsNotFound() {
+    var purchaseOrder = openOrder(PurchaseOrder.OrderType.ONE_TIME);
+    var piece = latePiece(poLine(purchaseOrder, PoLine.ReceiptStatus.AWAITING_RECEIPT));
+    givenPiecesForBatchUpdate(List.of(piece), List.of(new Title()));
+    doReturn(failedFuture(new HttpException(404, PO_LINE_NOT_FOUND))).when(purchaseOrderLineService).getOrderLinesMapByIds(any(), eq(requestContext));
+
+    var result = claim(piece);
+
+    assertEquals(404, assertInstanceOf(HttpException.class, result.cause()).getCode());
+    verify(pieceStorageService, never()).updatePiecesBatch(any(), any());
+    verify(purchaseOrderLineService, never()).saveOrderLine(any(), any(), any());
+  }
+
+  private Future<Void> claim(Piece... pieces) {
+    return pieceUpdateFlowManager.updatePiecesStatuses(Stream.of(pieces).map(Piece::getId).toList(),
+      PieceBatchStatusCollection.ReceivingStatus.CLAIM_SENT, 5, null, null, requestContext);
+  }
+
+  private static PurchaseOrder openOrder(PurchaseOrder.OrderType orderType) {
+    return new PurchaseOrder().withId(UUID.randomUUID().toString()).withOrderType(orderType).withWorkflowStatus(PurchaseOrder.WorkflowStatus.OPEN);
+  }
+
+  private static PoLine poLine(PurchaseOrder purchaseOrder, PoLine.ReceiptStatus receiptStatus) {
+    return new PoLine().withId(UUID.randomUUID().toString()).withPurchaseOrderId(purchaseOrder.getId()).withReceiptStatus(receiptStatus);
+  }
+
+  private static Piece latePiece(PoLine poLine) {
+    return new Piece().withId(UUID.randomUUID().toString()).withPoLineId(poLine.getId()).withReceivingStatus(Piece.ReceivingStatus.LATE);
+  }
+
+  private void givenPiecesForBatchUpdate(List<Piece> pieces, List<Title> titles) {
+    doReturn(succeededFuture(pieces)).when(pieceStorageService).getPiecesByIds(any(), eq(requestContext));
+    doReturn(succeededFuture(titles)).when(titlesService).getTitlesByPieceIds(any(), eq(requestContext));
+    doReturn(succeededFuture()).when(protectionService).isOperationRestricted(any(), eq(ProtectedOperationType.UPDATE), eq(requestContext));
+    doReturn(succeededFuture()).when(pieceStorageService).updatePiecesBatch(any(), eq(requestContext));
+  }
+
+  private void givenOrderInformation(PurchaseOrder purchaseOrder, PoLine... poLines) {
+    doReturn(succeededFuture(Stream.of(poLines).collect(Collectors.toMap(PoLine::getId, Function.identity()))))
+      .when(purchaseOrderLineService).getOrderLinesMapByIds(any(), eq(requestContext));
+    doReturn(succeededFuture(Map.of(purchaseOrder.getId(), purchaseOrder)))
+      .when(purchaseOrderStorageService).getPurchaseOrdersMapByIds(any(), eq(requestContext));
   }
 
   @Test
@@ -356,8 +463,7 @@ public class PieceUpdateFlowManagerIT {
     doReturn(succeededFuture(List.of(piece))).when(pieceStorageService).getPiecesByIds(List.of(piece.getId()), requestContext);
     doReturn(succeededFuture(List.of(title))).when(titlesService).getTitlesByPieceIds(List.of(piece.getId()), requestContext);
     doReturn(succeededFuture()).when(protectionService).isOperationRestricted(any(), eq(ProtectedOperationType.UPDATE), eq(requestContext));
-    doReturn(succeededFuture(poLine)).when(purchaseOrderLineService).getOrderLineById(poLine.getId(), requestContext);
-    doReturn(succeededFuture(purchaseOrder)).when(purchaseOrderStorageService).getPurchaseOrderById(purchaseOrder.getId(), requestContext);
+    givenOrderInformation(purchaseOrder, poLine);
     doReturn(succeededFuture()).when(pieceStorageService).updatePiecesBatch(any(), eq(requestContext));
     return piece;
   }

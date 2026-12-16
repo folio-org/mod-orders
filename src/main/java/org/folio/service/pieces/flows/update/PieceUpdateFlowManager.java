@@ -1,12 +1,17 @@
 package org.folio.service.pieces.flows.update;
 
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.map.CaseInsensitiveMap;
 import org.apache.commons.lang3.ObjectUtils;
 import static org.folio.orders.utils.FutureUtils.asFuture;
 import static org.folio.orders.utils.ProtectedOperationType.UPDATE;
 import static org.folio.service.orders.utils.StatusUtils.calculatePoLineReceiptStatus;
 import static org.folio.service.pieces.PieceUtil.updatePieceStatus;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import lombok.extern.log4j.Log4j2;
@@ -16,7 +21,6 @@ import org.folio.models.pieces.PieceBatchStatusUpdateHolder;
 import org.folio.models.pieces.PieceUpdateHolder;
 import org.folio.orders.utils.HelperUtils;
 import org.folio.orders.utils.PoLineCommonUtil;
-import org.folio.orders.utils.ProtectedOperationType;
 import org.folio.rest.core.exceptions.ErrorCodes;
 import org.folio.rest.core.exceptions.HttpException;
 import org.folio.rest.core.models.RequestContext;
@@ -26,6 +30,7 @@ import org.folio.rest.jaxrs.model.CompositePurchaseOrder.WorkflowStatus;
 import org.folio.rest.jaxrs.model.Parameter;
 import org.folio.rest.jaxrs.model.Piece;
 import org.folio.rest.jaxrs.model.PieceBatchStatusCollection;
+import org.folio.rest.jaxrs.model.PieceCollection;
 import org.folio.rest.jaxrs.model.acq.Location;
 import org.folio.service.ProtectionService;
 import org.folio.service.orders.PurchaseOrderLineService;
@@ -99,30 +104,63 @@ public class PieceUpdateFlowManager {
       .mapEmpty();
   }
 
+  /**
+   * Updates the statuses of the pieces. Everything is loaded before the first write, all pieces are saved with one request.
+   */
   public Future<Void> updatePiecesStatuses(List<String> pieceIds, PieceBatchStatusCollection.ReceivingStatus receivingStatus,
                                            Integer claimingInterval, String internalNote, String externalNote, RequestContext requestContext) {
     var newStatus = Piece.ReceivingStatus.fromValue(receivingStatus.value());
     return isOperationRestricted(pieceIds, requestContext)
       .compose(v -> pieceStorageService.getPiecesByIds(pieceIds, requestContext))
       .compose(pieces -> validateFetchedPiecesQuantity(pieces, pieceIds))
-      .map(pieces -> pieces.stream().collect(Collectors.groupingBy(Piece::getPoLineId)))
-      .map(piecesByPoLineId -> piecesByPoLineId.entrySet().stream()
+      .map(pieces -> groupByPoLineId(pieces).entrySet().stream()
         .map(entry -> new PieceBatchStatusUpdateHolder(newStatus, claimingInterval, internalNote, externalNote, entry.getValue(), entry.getKey()))
-        .map(holder -> basePieceFlowHolderBuilder.updateHolderWithOrderInformation(holder, requestContext)
-          .compose(v -> updatePoLineReceiptStatus(holder, holder.getPieces(), requestContext))
-          .compose(v -> savePoLineIfNeeded(holder, requestContext))
-          .compose(v -> updatePiecesStatusesByPoLine(holder, requestContext)))
         .toList())
-      .compose(HelperUtils::collectResultsOnSuccess)
+      .compose(holders -> basePieceFlowHolderBuilder.updateHoldersWithOrderInformation(holders, requestContext)
+        .compose(v -> updatePoLinesReceiptStatuses(holders, requestContext))
+        .compose(v -> savePiecesStatuses(holders, requestContext)))
       .onSuccess(v -> log.info("Pieces statuses are updated for pieceIds: {} to status: {}", pieceIds, receivingStatus))
-      .onFailure(t -> log.error("Failed to update pieces statuses for pieceIds: {} to status: {}", pieceIds, receivingStatus, t))
+      .onFailure(t -> log.error("Failed to update pieces statuses for pieceIds: {} to status: {}", pieceIds, receivingStatus, t));
+  }
+
+  /**
+   * Recalculates the receipt status of the PO lines of open one-time orders and saves only the lines whose status changed.
+   */
+  private Future<Void> updatePoLinesReceiptStatuses(List<PieceBatchStatusUpdateHolder> holders, RequestContext requestContext) {
+    var holdersToCheck = holders.stream()
+      .filter(holder -> isOpenOneTimeOrder(holder) && !PoLineCommonUtil.isCancelledOrOngoingStatus(holder.getPoLineToSave()))
+      .toList();
+    if (holdersToCheck.isEmpty()) {
+      return Future.succeededFuture();
+    }
+    var poLineIds = holdersToCheck.stream().map(PieceBatchStatusUpdateHolder::getOrderLineId).toList();
+    return pieceStorageService.getPiecesByLineIdsByChunks(poLineIds, requestContext)
+      .map(pieces -> groupByPoLineId(pieces))
+      .compose(piecesByPoLineId -> HelperUtils.collectResultsOnSuccess(holdersToCheck.stream()
+        .filter(holder -> {
+          var poLine = holder.getPoLineToSave();
+          var newStatus = calculatePoLineReceiptStatus(poLine.getId(), piecesByPoLineId.getOrDefault(poLine.getId(), List.of()), holder.getPieces());
+          var isStatusChanged = poLine.getReceiptStatus() != newStatus;
+          poLine.setReceiptStatus(newStatus);
+          return isStatusChanged;
+        })
+        .map(holder -> savePoLine(holder, requestContext))
+        .toList()))
       .mapEmpty();
+  }
+
+  private static Map<String, List<Piece>> groupByPoLineId(List<Piece> pieces) {
+    return pieces.stream().collect(Collectors.groupingBy(Piece::getPoLineId, CaseInsensitiveMap::new, Collectors.toList()));
+  }
+
+  private static boolean isOpenOneTimeOrder(BasePieceFlowHolder holder) {
+    var purchaseOrder = holder.getOriginPurchaseOrder();
+    return purchaseOrder.getOrderType() == OrderType.ONE_TIME && purchaseOrder.getWorkflowStatus() == WorkflowStatus.OPEN;
   }
 
   private <T extends BasePieceFlowHolder> Future<Void> updatePoLineReceiptStatus(T holder, List<Piece> piecesToUpdate,
       RequestContext requestContext) {
-    var originPurchaseOrder = holder.getOriginPurchaseOrder();
-    if (originPurchaseOrder.getOrderType() != OrderType.ONE_TIME || originPurchaseOrder.getWorkflowStatus() != WorkflowStatus.OPEN) {
+    if (!isOpenOneTimeOrder(holder)) {
       return Future.succeededFuture();
     }
     var originPoLine = holder.getOriginPoLine();
@@ -140,10 +178,7 @@ public class PieceUpdateFlowManager {
       });
   }
 
-  private Future<Void> savePoLineIfNeeded(PieceBatchStatusUpdateHolder holder, RequestContext requestContext) {
-    if (!holder.getLineUpdated()) {
-      return Future.succeededFuture();
-    }
+  private Future<Void> savePoLine(PieceBatchStatusUpdateHolder holder, RequestContext requestContext) {
     PoLine poLineToSave = holder.getPoLineToSave();
     var pieceIds = holder.getPieces().stream().map(Piece::getId).toList();
     return purchaseOrderLineService.saveOrderLine(poLineToSave, getPieceLocations(holder.getPieces(),
@@ -152,10 +187,13 @@ public class PieceUpdateFlowManager {
       .onFailure(t -> log.error("Failed to update PO line with id: '{}' for pieceIds: {}", poLineToSave.getId(), pieceIds, t));
   }
 
-  public Future<Void> isOperationRestricted(List<String> pieceIds, RequestContext requestContext) {
+  private Future<Void> isOperationRestricted(List<String> pieceIds, RequestContext requestContext) {
     return titlesService.getTitlesByPieceIds(pieceIds, requestContext)
+      // Many titles usually share the same acquisition units, so each combination is checked only once
       .map(titles -> titles.stream()
-        .map(title -> protectionService.isOperationRestricted(title.getAcqUnitIds(), ProtectedOperationType.UPDATE, requestContext))
+        .map(title -> Set.copyOf(CollectionUtils.emptyIfNull(title.getAcqUnitIds())))
+        .distinct()
+        .map(acqUnitIds -> protectionService.isOperationRestricted(List.copyOf(acqUnitIds), UPDATE, requestContext))
         .toList())
       .compose(Future::all)
       .mapEmpty();
@@ -171,18 +209,27 @@ public class PieceUpdateFlowManager {
       : Future.failedFuture(new HttpException(HttpStatus.HTTP_BAD_REQUEST.toInt(), ErrorCodes.PIECE_NOT_FOUND, errorParams));
   }
 
-  private Future<Void> updatePiecesStatusesByPoLine(PieceBatchStatusUpdateHolder holder, RequestContext requestContext) {
-    boolean isAnyPieceStatusChanged = holder.getPieces().stream()
-      .map(piece -> updatePieceStatus(piece, holder))
-      .reduce(Boolean.FALSE, Boolean::logicalOr); // Don't replace .map() with .anyMatch(), as it needs to iterate over all elements
-    if (isAnyPieceStatusChanged) {
-      return pieceStorageService.updatePiecesBatch(holder.getPieceCollection(), requestContext)
-        .compose(v -> asFuture(() -> pieceService.receiptConsistencyPiecePoLine(holder.getOrderLineId(), requestContext)));
+  private Future<Void> savePiecesStatuses(List<PieceBatchStatusUpdateHolder> holders, RequestContext requestContext) {
+    var piecesToSave = new ArrayList<Piece>();
+    var poLineIdsToCheck = new ArrayList<String>();
+    holders.forEach(holder -> {
+      boolean isAnyPieceStatusChanged = holder.getPieces().stream()
+        .map(piece -> updatePieceStatus(piece, holder))
+        .reduce(Boolean.FALSE, Boolean::logicalOr); // Don't replace .map() with .anyMatch(), as it needs to iterate over all elements
+      if (isAnyPieceStatusChanged || ObjectUtils.anyNotNull(holder.getClaimingInterval(), holder.getInternalNote(), holder.getExternalNote())) {
+        piecesToSave.addAll(holder.getPieces());
+      }
+      // The receipt status check does nothing for cancelled and ongoing PO lines
+      if (isAnyPieceStatusChanged && !PoLineCommonUtil.isCancelledOrOngoingStatus(holder.getPoLineToSave())) {
+        poLineIdsToCheck.add(holder.getOrderLineId());
+      }
+    });
+    if (piecesToSave.isEmpty()) {
+      return Future.succeededFuture();
     }
-    if (ObjectUtils.anyNotNull(holder.getClaimingInterval(), holder.getInternalNote(), holder.getExternalNote())) {
-      return pieceStorageService.updatePiecesBatch(holder.getPieceCollection(), requestContext);
-    }
-    return Future.succeededFuture();
+    var pieceCollection = new PieceCollection().withPieces(piecesToSave).withTotalRecords(piecesToSave.size());
+    return pieceStorageService.updatePiecesBatch(pieceCollection, requestContext)
+      .compose(v -> asFuture(() -> poLineIdsToCheck.forEach(poLineId -> pieceService.receiptConsistencyPiecePoLine(poLineId, requestContext))));
   }
 
   private List<Location> getPieceLocations(List<Piece> pieces, PoLine poLine) {
