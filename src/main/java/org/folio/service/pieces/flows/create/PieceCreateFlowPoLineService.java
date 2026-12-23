@@ -95,9 +95,10 @@ public class PieceCreateFlowPoLineService extends BasePieceFlowUpdatePoLineServi
   }
 
   public Future<Void> updateLocationsAndSavePoLineBatch(PieceBatchCreationHolder holder, RequestContext requestContext) {
-    var pieceCreationHolderList = createPieceCreationHolderList(holder);
-    for (var pieceCreationHolder : pieceCreationHolderList) {
-      poLineUpdateLocations(pieceCreationHolder);
+    if (!skipUpdatingPoLine(holder.getOriginPoLine())) {
+      createPieceCreationHolderList(holder).forEach(this::poLineUpdateLocations);
+    } else if (!isInstanceIdChanged(holder)) {
+      return Future.succeededFuture();
     }
     return purchaseOrderLineService.saveOrderLine(holder.getPoLineToSave(), getPieceLocations(holder), requestContext);
   }

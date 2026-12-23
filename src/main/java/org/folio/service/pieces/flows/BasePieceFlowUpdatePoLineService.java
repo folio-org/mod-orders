@@ -45,8 +45,7 @@ public abstract class BasePieceFlowUpdatePoLineService<T extends BasePieceFlowHo
   public Future<Void> updateLocationsAndSavePoLine(T holder, RequestContext requestContext) {
     if (!skipUpdatingPoLine(holder.getOriginPoLine())) {
       boolean lineUpdated2 = poLineUpdateLocations(holder);
-      holder.setLineUpdated(holder.getLineUpdated() || lineUpdated2 ||
-        !Objects.equals(holder.getOriginPoLine().getInstanceId(), holder.getPoLineToSave().getInstanceId()));
+      holder.setLineUpdated(holder.getLineUpdated() || lineUpdated2 || isInstanceIdChanged(holder));
     }
     if (holder.getLineUpdated()) {
       return purchaseOrderLineService.saveOrderLine(holder.getPoLineToSave(), getPieceLocations(holder), requestContext);
@@ -67,7 +66,11 @@ public abstract class BasePieceFlowUpdatePoLineService<T extends BasePieceFlowHo
                       PieceValidatorUtil.isLocationRequired(piece.getFormat(), lineToSave);
   }
 
-  private boolean skipUpdatingPoLine(PoLine poLine) {
+  protected boolean isInstanceIdChanged(BasePieceFlowHolder holder) {
+    return !Objects.equals(holder.getOriginPoLine().getInstanceId(), holder.getPoLineToSave().getInstanceId());
+  }
+
+  protected boolean skipUpdatingPoLine(PoLine poLine) {
     return Boolean.TRUE.equals(poLine.getIsPackage()) || Boolean.TRUE.equals(poLine.getCheckinItems());
   }
 }
