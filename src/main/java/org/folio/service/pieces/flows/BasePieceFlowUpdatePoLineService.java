@@ -44,8 +44,8 @@ public abstract class BasePieceFlowUpdatePoLineService<T extends BasePieceFlowHo
 
   public Future<Void> updateLocationsAndSavePoLine(T holder, RequestContext requestContext) {
     if (!skipUpdatingPoLine(holder.getOriginPoLine())) {
-      boolean lineUpdated2 = poLineUpdateLocations(holder);
-      holder.setLineUpdated(holder.getLineUpdated() || lineUpdated2 || isInstanceIdChanged(holder));
+      boolean locationsUpdated = poLineUpdateLocations(holder);
+      holder.setLineUpdated(holder.getLineUpdated() || locationsUpdated || isInstanceIdChanged(holder));
     }
     if (holder.getLineUpdated()) {
       return purchaseOrderLineService.saveOrderLine(holder.getPoLineToSave(), getPieceLocations(holder), requestContext);
