@@ -54,6 +54,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
@@ -923,11 +924,13 @@ public class PieceCreateFlowPoLineServiceIT {
     verify(purchaseOrderLineService, never()).saveOrderLine(any(), anyList(), any());
   }
 
-  @Test
-  @DisplayName("Batch create should save an independent po line without changing locations if its instance changed")
-  void batchCreateShouldSaveIndependentPoLineWhenInstanceIdChanged() {
+  @ParameterizedTest
+  @DisplayName("Batch create should save an independent po line with its own locations if its instance changed")
+  @ValueSource(booleans = {true, false})
+  void batchCreateShouldSaveIndependentPoLineWhenInstanceIdChanged(boolean sameHolding) {
     String holdingId = UUID.randomUUID().toString();
-    PieceBatchCreationHolder holder = createBatchHolder(false, true, holdingId, holdingId);
+    String pieceHoldingId = sameHolding ? holdingId : UUID.randomUUID().toString();
+    PieceBatchCreationHolder holder = createBatchHolder(false, true, holdingId, pieceHoldingId);
     PoLine poLineToSave = holder.getPoLineToSave().withInstanceId(UUID.randomUUID().toString());
     doReturn(succeededFuture(null))
         .when(purchaseOrderLineService)
