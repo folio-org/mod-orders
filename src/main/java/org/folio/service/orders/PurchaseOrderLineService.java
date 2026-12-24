@@ -12,6 +12,7 @@ import static org.folio.rest.jaxrs.model.PoLine.ReceiptStatus.FULLY_RECEIVED;
 import java.util.Collection;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.concurrent.CompletionException;
 
@@ -24,6 +25,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.folio.models.PoLineLocationsPair;
 import org.folio.utils.iterators.FutureIterator;
+import org.folio.orders.utils.HelperUtils;
 import org.folio.orders.utils.PoLineCommonUtil;
 import org.folio.rest.core.RestClient;
 import org.folio.rest.core.exceptions.ErrorCodes;
@@ -88,6 +90,17 @@ public class PurchaseOrderLineService {
       .map(lists -> lists.stream()
         .flatMap(Collection::stream)
         .toList());
+  }
+
+  /**
+   * Loads PO lines in batches. Unlike a query, which leaves out missing records, this fails like a request by id.
+   *
+   * @return Future of the PO lines by id, fails with 404 if one of them does not exist
+   */
+  public Future<Map<String, PoLine>> getOrderLinesMapByIds(Collection<String> orderLineIds, RequestContext requestContext) {
+    var uniqueIds = orderLineIds.stream().distinct().toList();
+    return getOrderLinesByIds(uniqueIds, requestContext)
+      .map(poLines -> HelperUtils.mapByIdOrThrowNotFound(uniqueIds, poLines, PoLine::getId, ErrorCodes.PO_LINE_NOT_FOUND, "poLineId"));
   }
 
   /**

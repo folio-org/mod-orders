@@ -11,7 +11,11 @@ import org.folio.config.ApplicationConfig;
 import org.folio.rest.jaxrs.model.ClaimingCollection;
 import org.folio.rest.jaxrs.model.ClaimingPieceResult;
 import org.folio.rest.jaxrs.model.ClaimingResults;
+import org.folio.rest.jaxrs.model.CompositePurchaseOrder;
 import org.folio.rest.jaxrs.model.PoLine;
+import org.folio.rest.jaxrs.model.PoLineCollection;
+import org.folio.rest.jaxrs.model.PurchaseOrder;
+import org.folio.rest.jaxrs.model.PurchaseOrderCollection;
 import org.folio.rest.jaxrs.model.Piece;
 import org.folio.rest.jaxrs.model.PieceCollection;
 import org.junit.jupiter.api.AfterAll;
@@ -79,7 +83,6 @@ public class PiecesClaimingApiIT {
   static final String ORGANIZATIONS_KEY = "organizations";
   static final String PO_LINES_KEY = "poLines";
   static final String PIECES_KEY = "pieces";
-  static final String ENTRY_ID = "id";
   static final String CLAIMING_MOCK_DATA_FOLDER = "claiming/";
 
   @BeforeAll
@@ -150,6 +153,7 @@ public class PiecesClaimingApiIT {
       .getJsonObject(poLineIdx)
       .mapTo(PoLine.class);
     var purchaseOrder = getMinimalOrder(poLine)
+      .withOrderType(CompositePurchaseOrder.OrderType.ONE_TIME)
       .withVendor(organization.getId());
     var piece = getMockAsJson(PIECES_COLLECTION)
       .getJsonArray(PIECES_KEY)
@@ -174,12 +178,12 @@ public class PiecesClaimingApiIT {
       .flatMap(Collection::stream)
       .toList();
     var polSearches = getPoLineSearches().stream()
-      .map(JsonObject::mapFrom).map(json -> json.getString(ENTRY_ID))
-      .filter(Objects::nonNull).filter(poLineId -> poLineId.equals(poLine.getId()))
+      .flatMap(json -> json.mapTo(PoLineCollection.class).getPoLines().stream())
+      .map(PoLine::getId).filter(poLineId -> poLineId.equals(poLine.getId()))
       .toList();
     var purchaseOrderRetrievals = getPurchaseOrderRetrievals().stream()
-      .map(JsonObject::mapFrom).map(json -> json.getString(ENTRY_ID))
-      .filter(Objects::nonNull).filter(poLineId -> poLineId.equals(purchaseOrder.getId()))
+      .flatMap(json -> json.mapTo(PurchaseOrderCollection.class).getPurchaseOrders().stream())
+      .map(PurchaseOrder::getId).filter(orderId -> orderId.equals(purchaseOrder.getId()))
       .toList();
 
     purchaseOrderRetrievals.forEach(entry -> log.info("Retrieved PurchaseOrder: {}", entry));
