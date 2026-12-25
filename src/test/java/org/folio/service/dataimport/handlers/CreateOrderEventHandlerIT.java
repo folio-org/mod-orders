@@ -1,6 +1,7 @@
 package org.folio.service.dataimport.handlers;
 
 import io.vertx.core.Future;
+import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -40,7 +41,6 @@ import org.folio.rest.jaxrs.model.Physical;
 import org.folio.rest.jaxrs.model.ProfileSnapshotWrapper;
 import org.folio.rest.jaxrs.model.RepeatableSubfieldMapping;
 import org.folio.service.dataimport.PoLineImportProgressService;
-import org.hamcrest.MatcherAssert;
 import org.hamcrest.Matchers;
 import org.junit.AfterClass;
 import org.junit.Assert;
@@ -83,6 +83,7 @@ import static org.folio.orders.utils.HelperUtils.KEY_NAME;
 import static org.folio.orders.utils.HelperUtils.PO_LINES_LIMIT_PROPERTY;
 import static org.folio.orders.utils.ResourcePathResolver.FUNDS;
 import static org.folio.orders.utils.ResourcePathResolver.PO_LINES_STORAGE;
+import static org.folio.orders.utils.ResourcePathResolver.PURCHASE_ORDER_STORAGE;
 import static org.folio.rest.RestVerticle.OKAPI_USERID_HEADER;
 import static org.folio.rest.impl.MockServer.SETTINGS;
 import static org.folio.rest.impl.MockServer.JOB_EXECUTIONS;
@@ -100,6 +101,8 @@ import static org.folio.rest.jaxrs.model.ProfileType.JOB_PROFILE;
 import static org.folio.rest.jaxrs.model.ProfileType.MAPPING_PROFILE;
 import static org.folio.service.dataimport.handlers.CreateOrderEventHandler.OKAPI_PERMISSIONS_HEADER;
 import static org.folio.service.orders.AcquisitionsUnitsServiceIT.USER_ID_ASSIGNED_TO_ACQ_UNITS;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -112,6 +115,7 @@ public class CreateOrderEventHandlerIT extends DiAbstractRestIT {
   private static final String PARSED_CONTENT = "{\"leader\":\"01314nam  22003851a 4500\",\"fields\":[{\"001\":\"ybp7406411\"},{\"245\":{\"ind1\":\"1\",\"ind2\":\"0\",\"subfields\":[{\"a\":\"titleValue\"}]}},{\"336\":{\"ind1\":\"1\",\"ind2\":\"0\",\"subfields\":[{\"b\":\"b6698d38-149f-11ec-82a8-0242ac130003\"}]}},{\"780\":{\"ind1\":\"0\",\"ind2\":\"0\",\"subfields\":[{\"t\":\"Houston oil directory\"}]}},{\"785\":{\"ind1\":\"0\",\"ind2\":\"0\",\"subfields\":[{\"t\":\"SAIS review of international affairs\"},{\"x\":\"1945-4724\"}]}},{\"500\":{\"ind1\":\" \",\"ind2\":\" \",\"subfields\":[{\"a\":\"Adaptation of Xi xiang ji by Wang Shifu.\"}]}},{\"520\":{\"ind1\":\" \",\"ind2\":\" \",\"subfields\":[{\"a\":\"Ben shu miao shu le cui ying ying he zhang sheng wei zheng qu hun yin zi you li jin qu zhe jian xin zhi hou, zhong cheng juan shu de ai qing gu shi. jie lu le bao ban hun yin he feng jian li jiao de zui e.\"}]}}]}";
   private static final String JOB_PROFILE_SNAPSHOT_ID_KEY = "JOB_PROFILE_SNAPSHOT_ID";
   private static final String PO_LINE_KEY = "PO_LINE";
+  private static final String ERROR_KEY = "ERROR";
   private static final String RECORD_ID_HEADER = "recordId";
   private static final String ID_FIELD = "id";
   private static final String JOB_PROFILE_SNAPSHOTS_MOCK = "jobProfileSnapshots";
@@ -1160,7 +1164,7 @@ public class CreateOrderEventHandlerIT extends DiAbstractRestIT {
     DataImportEventPayload eventPayload = observeEvent(DI_COMPLETED.value());
     assertEquals(DI_ORDER_CREATED.value(), eventPayload.getEventsChain().getLast());
     CompositePurchaseOrder order = verifyOrder(eventPayload);
-    MatcherAssert.assertThat(order.getAcqUnitIds(), Matchers.hasItem(expectedAcqUnitId));
+    assertThat(order.getAcqUnitIds(), Matchers.hasItem(expectedAcqUnitId));
   }
 
   @Test
@@ -1461,7 +1465,7 @@ public class CreateOrderEventHandlerIT extends DiAbstractRestIT {
   }
 
   @Test
-  public void shouldCreatePendingOrderAndNotMapVendorMaterialSupplierAndAccessProviderFieldsWhenIncomingOrganizationCodeIsNotValid() {
+  public void shouldCreatePendingOrderAndNotMapMaterialSupplierAndAccessProviderFieldsWhenIncomingOrganizationCodeIsNotValid() {
     // given
     MappingProfile mappingProfile = new MappingProfile()
       .withId(UUID.randomUUID().toString())
@@ -1471,7 +1475,7 @@ public class CreateOrderEventHandlerIT extends DiAbstractRestIT {
         .withMappingFields(new ArrayList<>(List.of(
           new MappingRule().withPath("order.po.workflowStatus").withValue("\"Pending\"").withEnabled("true"),
           new MappingRule().withPath("order.po.orderType").withValue("\"One-Time\"").withEnabled("true"),
-          new MappingRule().withName("vendor").withPath("order.po.vendor").withValue("\"InvalidCode\"").withEnabled("true"),
+          new MappingRule().withName("vendor").withPath("order.po.vendor").withValue("\"OrgCode\"").withEnabled("true"),
           new MappingRule().withName("materialSupplier").withPath("order.poLine.physical.materialSupplier").withValue("\"InvalidCode\"").withEnabled("true"),
           new MappingRule().withName("accessProvider").withPath("order.poLine.eresource.accessProvider").withValue("\"InvalidCode\"").withEnabled("true"),
           new MappingRule().withPath("order.po.approved").withValue("\"true\"").withEnabled("true"),
@@ -1507,13 +1511,56 @@ public class CreateOrderEventHandlerIT extends DiAbstractRestIT {
     // then
     DataImportEventPayload eventPayload = observeEvent(DI_COMPLETED.value());
     CompositePurchaseOrder createdOrder = Json.decodeValue(eventPayload.getContext().get(ORDER.value()), CompositePurchaseOrder.class);
-    assertNull(createdOrder.getVendor());
+    assertEquals(organization.getId(), createdOrder.getVendor());
 
     PoLine poLine = Json.decodeValue(eventPayload.getContext().get(PO_LINE_KEY), PoLine.class);
     assertNotNull(poLine.getPhysical());
     assertNull(poLine.getPhysical().getMaterialSupplier());
 
     assertNull(poLine.getEresource());
+  }
+
+  @Test
+  public void shouldPublishDiErrorAndNotCreateOrderWhenIncomingVendorCodeIsNotValid() {
+    verifyOrderIsNotCreatedDueToVendor("\"InvalidCode\"",
+      "Invalid 'vendor' field value: organization with code 'InvalidCode' was not found");
+  }
+
+  @Test
+  public void shouldPublishDiErrorAndNotCreateOrderWhenMarcVendorFieldIsMissing() {
+    verifyOrderIsNotCreatedDueToVendor("970$a",
+      "Value for 'vendor' field is missing: no value found in the MARC record for mapping '970$a'");
+  }
+
+  private void verifyOrderIsNotCreatedDueToVendor(String vendorMappingValue, String expectedError) {
+    // given
+    mappingProfile.getMappingDetails().getMappingFields().stream()
+      .filter(rule -> "order.po.vendor".equals(rule.getPath()))
+      .forEach(rule -> rule.setValue(vendorMappingValue));
+
+    ProfileSnapshotWrapper profileSnapshotWrapper = buildProfileSnapshotWrapper(jobProfile, actionProfile, mappingProfile);
+    addMockEntry(JOB_PROFILE_SNAPSHOTS_MOCK, profileSnapshotWrapper);
+
+    DataImportEventPayload dataImportEventPayload = new DataImportEventPayload()
+      .withCurrentNode(profileSnapshotWrapper.getChildSnapshotWrappers().getFirst())
+      .withJobExecutionId(jobExecutionJson.getString(ID_FIELD))
+      .withEventType(DI_INCOMING_MARC_BIB_FOR_ORDER_PARSED.value())
+      .withTenant(TENANT_ID)
+      .withOkapiUrl(OKAPI_URL)
+      .withToken(TOKEN)
+      .withContext(new HashMap<>() {{
+        put(MARC_BIBLIOGRAPHIC.value(), Json.encode(record));
+        put(JOB_PROFILE_SNAPSHOT_ID_KEY, profileSnapshotWrapper.getId());
+      }});
+
+    // when
+    send(prepareKafkaRequest(dataImportEventPayload));
+
+    // then
+    DataImportEventPayload eventPayload = observeEvent(DI_ERROR.value());
+    assertThat(eventPayload.getContext().get(ERROR_KEY), containsString(expectedError));
+    assertNull(MockServer.serverRqRs.get(PURCHASE_ORDER_STORAGE, HttpMethod.POST));
+    assertNull(MockServer.serverRqRs.get(PO_LINES_STORAGE, HttpMethod.POST));
   }
 
   @Test
@@ -1776,10 +1823,10 @@ public class CreateOrderEventHandlerIT extends DiAbstractRestIT {
       try {
         observedRecords = kafkaConsumer.poll(Duration.ofSeconds(30));
       } catch (AssertionError assertionError) {
-        String topicErrorToObserve = formatToKafkaTopicName("DI_ERROR");
+        String topicErrorToObserve = formatToKafkaTopicName(DI_ERROR.value());
         kafkaConsumer.subscribe(List.of(topicErrorToObserve));
         observedRecords = kafkaConsumer.poll(Duration.ofSeconds(15));
-        String error = getCompositePurchaseOrder(observedRecords.iterator().next().value()).getContext().get("ERROR");
+        String error = getCompositePurchaseOrder(observedRecords.iterator().next().value()).getContext().get(ERROR_KEY);
         throw new AssertionError(error);
       }
     }

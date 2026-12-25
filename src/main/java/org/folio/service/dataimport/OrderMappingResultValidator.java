@@ -108,11 +108,11 @@ public class OrderMappingResultValidator {
   }
 
   private Value<?> readIncomingValue(DataImportEventPayload eventPayload, MappingRule mappingRule) throws IOException {
-    Reader reader = new MarcBibReaderFactory().createReader();
     if (isBlank(eventPayload.getContext().get(MARC_BIBLIOGRAPHIC.value()))) {
       throw new EventProcessingException("Event payload context does not contain MARC_BIBLIOGRAPHIC data");
     }
 
+    Reader reader = new MarcBibReaderFactory().createReader();
     reader.initialize(eventPayload, new MappingContext().withMappingParameters(new MappingParameters()));
     // the rule name is omitted on purpose: it makes the reader return the incoming value as is,
     // instead of replacing it with id of the matched record
