@@ -6,6 +6,7 @@ import org.folio.service.caches.CancelledJobsIdsCacheTest;
 import org.folio.service.caches.InventoryCacheTest;
 import org.folio.service.caches.JobExecutionTotalRecordsCacheTest;
 import org.folio.service.dataimport.OrderIdStorageServiceImplIT;
+import org.folio.service.dataimport.OrderMappingResultValidatorTest;
 import org.folio.service.dataimport.handlers.CreateOrderEventHandlerIT;
 import org.folio.service.dataimport.handlers.OrderPostProcessingEventHandlerIT;
 import org.folio.verticle.CancelledJobExecutionConsumerVerticleIT;
@@ -25,6 +26,7 @@ import org.junit.platform.suite.api.Suite;
   VertxFutureRepeaterTest.class,
   CancelledJobExecutionConsumerVerticleIT.class,
   DataImportKafkaHandlerTest.class,
+  OrderMappingResultValidatorTest.class
 })
 public class DataImportTestSuiteIT {
 }

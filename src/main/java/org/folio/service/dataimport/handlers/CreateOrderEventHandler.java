@@ -77,6 +77,7 @@ import org.folio.service.caches.JobExecutionTotalRecordsCache;
 import org.folio.service.caches.JobProfileSnapshotCache;
 import org.folio.service.caches.MappingParametersCache;
 import org.folio.service.dataimport.IdStorageService;
+import org.folio.service.dataimport.OrderMappingResultValidator;
 import org.folio.service.dataimport.PoLineImportProgressService;
 import org.folio.service.dataimport.SequentialOrderIdService;
 import org.folio.service.dataimport.utils.DataImportUtils;
@@ -124,8 +125,6 @@ public class CreateOrderEventHandler implements EventHandler {
   private static final String WORKFLOW_STATUS_PATH = "order.po.workflowStatus";
   private static final String PO_LINE_ORDER_ID_KEY = "purchaseOrderId";
   private static final String DEFAULT_PO_LINES_LIMIT = "1";
-  private static final char LEFT_BRACKET = '(';
-  private static final char RIGHT_BRACKET = ')';
 
   private final PurchaseOrderHelper purchaseOrderHelper;
   private final PurchaseOrderLineHelper poLineHelper;
@@ -140,6 +139,7 @@ public class CreateOrderEventHandler implements EventHandler {
   private final Vertx vertx;
   private final CircuitBreaker circuitBreaker;
   private final MappingParametersCache mappingParametersCache;
+  private final OrderMappingResultValidator orderMappingResultValidator;
 
   @Autowired
   public CreateOrderEventHandler(PurchaseOrderHelper purchaseOrderHelper, PurchaseOrderLineHelper poLineHelper,
@@ -150,7 +150,8 @@ public class CreateOrderEventHandler implements EventHandler {
                                  JobExecutionTotalRecordsCache jobExecutionTotalRecordsCache,
                                  Vertx vertx,
                                  MappingParametersCache mappingParametersCache,
-                                 OrderValidationService orderValidationService) {
+                                 OrderValidationService orderValidationService,
+                                 OrderMappingResultValidator orderMappingResultValidator) {
     this.purchaseOrderHelper = purchaseOrderHelper;
     this.poLineHelper = poLineHelper;
     this.commonSettingsCache = commonSettingsCache;
@@ -162,6 +163,7 @@ public class CreateOrderEventHandler implements EventHandler {
     this.jobExecutionTotalRecordsCache = jobExecutionTotalRecordsCache;
     this.vertx = vertx;
     this.orderValidationService = orderValidationService;
+    this.orderMappingResultValidator = orderMappingResultValidator;
     circuitBreaker = CircuitBreaker.create("order line circuit breaker", vertx,
       new CircuitBreakerOptions()
         .setMaxRetries(5)       // number of retries
@@ -210,6 +212,7 @@ public class CreateOrderEventHandler implements EventHandler {
               return promise.future();
             })
             .compose(mappingParameters -> prepareMappingResult(dataImportEventPayload, mappingParameters))
+            .compose(v -> orderMappingResultValidator.validate(dataImportEventPayload))
             .compose(v -> setApprovedFalseIfUserNotHaveApprovalPermission(dataImportEventPayload, tenantConfigFuture.result(), requestContext))
             .compose(tenantConfig -> generateSequentialOrderId(dataImportEventPayload, tenantConfigFuture.result(), temporaryOrderIdForANewOrder))
             .compose(generatedOrderId -> {
@@ -379,13 +382,13 @@ public class CreateOrderEventHandler implements EventHandler {
 
   private static boolean checkIfCurrentProfileIsTheLastOne(DataImportEventPayload eventPayload, List<ProfileSnapshotWrapper> actionProfiles) {
     String currentMappingProfileId = eventPayload.getCurrentNode().getProfileId();
-    ProfileSnapshotWrapper lastActionProfile = actionProfiles.get(actionProfiles.size() - 1);
+    ProfileSnapshotWrapper lastActionProfile = actionProfiles.getLast();
     List<ProfileSnapshotWrapper> childSnapshotWrappers = lastActionProfile.getChildSnapshotWrappers();
     String mappingProfileId = org.apache.commons.lang.StringUtils.EMPTY;
 
     if (childSnapshotWrappers != null && !childSnapshotWrappers.isEmpty()
-      && childSnapshotWrappers.get(0) != null && Objects.equals(childSnapshotWrappers.get(0).getContentType(), MAPPING_PROFILE)) {
-      mappingProfileId = childSnapshotWrappers.get(0).getProfileId();
+      && childSnapshotWrappers.getFirst() != null && Objects.equals(childSnapshotWrappers.getFirst().getContentType(), MAPPING_PROFILE)) {
+      mappingProfileId = childSnapshotWrappers.getFirst().getProfileId();
     }
 
     return mappingProfileId.equals(currentMappingProfileId);
@@ -489,7 +492,8 @@ public class CreateOrderEventHandler implements EventHandler {
    * @return Optional of po lines limit
    */
   private Optional<Integer> extractPoLinesLimit(DataImportEventPayload dataImportEventPayload) {
-    ProfileSnapshotWrapper mappingProfileWrapper = dataImportEventPayload.getCurrentNode().getChildSnapshotWrappers().get(0);
+    ProfileSnapshotWrapper mappingProfileWrapper =
+      dataImportEventPayload.getCurrentNode().getChildSnapshotWrappers().getFirst();
     MappingProfile mappingProfile = ObjectMapperTool.getMapper().convertValue(mappingProfileWrapper.getContent(), MappingProfile.class);
 
     Optional<Integer> limitOptional = mappingProfile.getMappingDetails().getMappingFields().stream()
@@ -505,7 +509,7 @@ public class CreateOrderEventHandler implements EventHandler {
   }
 
   private void prepareEventPayloadForMapping(DataImportEventPayload dataImportEventPayload) {
-    dataImportEventPayload.setCurrentNode(dataImportEventPayload.getCurrentNode().getChildSnapshotWrappers().get(0));
+    dataImportEventPayload.setCurrentNode(dataImportEventPayload.getCurrentNode().getChildSnapshotWrappers().getFirst());
     dataImportEventPayload.getContext().put(ORDER.value(), new JsonObject().encode());
   }
 
