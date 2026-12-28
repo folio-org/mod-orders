@@ -1523,13 +1523,13 @@ public class CreateOrderEventHandlerIT extends DiAbstractRestIT {
   @Test
   public void shouldPublishDiErrorAndNotCreateOrderWhenIncomingVendorCodeIsNotValid() {
     verifyOrderIsNotCreatedDueToVendor("\"InvalidCode\"",
-      "Invalid 'vendor' field value: organization with code 'InvalidCode' was not found");
+      "Could not map 'vendor' field: organization with code 'InvalidCode' was not found");
   }
 
   @Test
   public void shouldPublishDiErrorAndNotCreateOrderWhenMarcVendorFieldIsMissing() {
     verifyOrderIsNotCreatedDueToVendor("970$a",
-      "Value for 'vendor' field is missing: no value found in the MARC record for mapping '970$a'");
+      "Could not map 'vendor' field: no value found in the MARC record for mapping '970$a'");
   }
 
   private void verifyOrderIsNotCreatedDueToVendor(String vendorMappingValue, String expectedError) {

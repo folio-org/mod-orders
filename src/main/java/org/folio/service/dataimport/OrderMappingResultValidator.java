@@ -38,9 +38,9 @@ import io.vertx.core.json.JsonObject;
 public class OrderMappingResultValidator {
 
   private static final Logger LOGGER = LogManager.getLogger();
-  private static final String INVALID_VALUE_MSG = "Invalid '%s' field value: %s with code '%s' was not found";
+  private static final String INVALID_VALUE_MSG = "Could not map '%s' field: %s with code '%s' was not found";
   private static final String MISSING_VALUE_MSG =
-    "Value for '%s' field is missing: no value found in the MARC record for mapping '%s'";
+    "Could not map '%s' field: no value found in the MARC record for mapping '%s'";
   private static final String PATH_DELIMITER_REGEX = "\\.";
   private static final String ERRORS_DELIMITER = "; ";
 

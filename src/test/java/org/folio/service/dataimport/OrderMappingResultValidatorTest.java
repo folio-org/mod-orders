@@ -30,9 +30,9 @@ import io.vertx.core.json.JsonObject;
 public class OrderMappingResultValidatorTest {
 
   private static final String INVALID_VALUE_MSG =
-    "Invalid 'vendor' field value: organization with code '%s' was not found";
+    "Could not map 'vendor' field: organization with code '%s' was not found";
   private static final String MISSING_VALUE_MSG =
-    "Value for 'vendor' field is missing: no value found in the MARC record for mapping '%s'";
+    "Could not map 'vendor' field: no value found in the MARC record for mapping '%s'";
 
   private final OrderMappingResultValidator validator = new OrderMappingResultValidator();
 

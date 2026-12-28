@@ -382,13 +382,13 @@ public class CreateOrderEventHandler implements EventHandler {
 
   private static boolean checkIfCurrentProfileIsTheLastOne(DataImportEventPayload eventPayload, List<ProfileSnapshotWrapper> actionProfiles) {
     String currentMappingProfileId = eventPayload.getCurrentNode().getProfileId();
-    ProfileSnapshotWrapper lastActionProfile = actionProfiles.get(actionProfiles.size() - 1);
+    ProfileSnapshotWrapper lastActionProfile = actionProfiles.getLast();
     List<ProfileSnapshotWrapper> childSnapshotWrappers = lastActionProfile.getChildSnapshotWrappers();
     String mappingProfileId = org.apache.commons.lang.StringUtils.EMPTY;
 
     if (childSnapshotWrappers != null && !childSnapshotWrappers.isEmpty()
-      && childSnapshotWrappers.get(0) != null && Objects.equals(childSnapshotWrappers.get(0).getContentType(), MAPPING_PROFILE)) {
-      mappingProfileId = childSnapshotWrappers.get(0).getProfileId();
+      && childSnapshotWrappers.getFirst() != null && Objects.equals(childSnapshotWrappers.getFirst().getContentType(), MAPPING_PROFILE)) {
+      mappingProfileId = childSnapshotWrappers.getFirst().getProfileId();
     }
 
     return mappingProfileId.equals(currentMappingProfileId);
@@ -492,7 +492,8 @@ public class CreateOrderEventHandler implements EventHandler {
    * @return Optional of po lines limit
    */
   private Optional<Integer> extractPoLinesLimit(DataImportEventPayload dataImportEventPayload) {
-    ProfileSnapshotWrapper mappingProfileWrapper = dataImportEventPayload.getCurrentNode().getChildSnapshotWrappers().get(0);
+    ProfileSnapshotWrapper mappingProfileWrapper =
+      dataImportEventPayload.getCurrentNode().getChildSnapshotWrappers().getFirst();
     MappingProfile mappingProfile = ObjectMapperTool.getMapper().convertValue(mappingProfileWrapper.getContent(), MappingProfile.class);
 
     Optional<Integer> limitOptional = mappingProfile.getMappingDetails().getMappingFields().stream()
@@ -508,7 +509,7 @@ public class CreateOrderEventHandler implements EventHandler {
   }
 
   private void prepareEventPayloadForMapping(DataImportEventPayload dataImportEventPayload) {
-    dataImportEventPayload.setCurrentNode(dataImportEventPayload.getCurrentNode().getChildSnapshotWrappers().get(0));
+    dataImportEventPayload.setCurrentNode(dataImportEventPayload.getCurrentNode().getChildSnapshotWrappers().getFirst());
     dataImportEventPayload.getContext().put(ORDER.value(), new JsonObject().encode());
   }
 
