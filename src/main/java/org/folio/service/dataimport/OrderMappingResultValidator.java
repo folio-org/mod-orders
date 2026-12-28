@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.folio.ActionProfile.FolioRecord;
@@ -41,7 +42,7 @@ public class OrderMappingResultValidator {
   private static final String INVALID_VALUE_MSG = "Could not map '%s' field: %s with code '%s' was not found";
   private static final String MISSING_VALUE_MSG =
     "Could not map '%s' field: no value found in the MARC record for mapping '%s'";
-  private static final String PATH_DELIMITER_REGEX = "\\.";
+  private static final char PATH_DELIMITER = '.';
   private static final String ERRORS_DELIMITER = "; ";
 
   private static final List<ValidatedField> VALIDATED_FIELDS = List.of(
@@ -91,7 +92,7 @@ public class OrderMappingResultValidator {
 
   private String getMappedValue(DataImportEventPayload eventPayload, ValidatedField field) {
     JsonObject json = new JsonObject(eventPayload.getContext().get(field.entityType().contextKey));
-    String[] names = field.path().split(PATH_DELIMITER_REGEX);
+    String[] names = StringUtils.split(field.path(), PATH_DELIMITER);
     for (int i = 0; i < names.length - 1 && json != null; i++) {
       json = json.getJsonObject(names[i]);
     }
