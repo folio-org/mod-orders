@@ -11,10 +11,14 @@ import static org.folio.TestConfig.isVerticleNotDeployed;
 import static org.folio.rest.jaxrs.model.PurchaseOrder.WorkflowStatus.OPEN;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import io.vertx.core.Context;
@@ -25,12 +29,14 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 import org.folio.ApiTestSuiteIT;
+import org.folio.models.pieces.PieceBatchCreationHolder;
 import org.folio.models.pieces.PieceCreationHolder;
 import org.folio.rest.core.models.RequestContext;
 import org.folio.rest.jaxrs.model.Cost;
 import org.folio.rest.jaxrs.model.Eresource;
 import org.folio.rest.jaxrs.model.Physical;
 import org.folio.rest.jaxrs.model.Piece;
+import org.folio.rest.jaxrs.model.PieceCollection;
 import org.folio.rest.jaxrs.model.PoLine;
 import org.folio.rest.jaxrs.model.PurchaseOrder;
 import org.folio.rest.jaxrs.model.acq.Location;
@@ -48,6 +54,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
@@ -888,6 +895,122 @@ public class PieceCreateFlowPoLineServiceIT {
     List<Location> locations = PieceUtil.findOrderPieceLineLocation(pieceToCreate, poLineToSave);
     verify(purchaseOrderLineService)
         .saveOrderLine(incomingUpdateHolder.getPoLineToSave(), locations, requestContext);
+  }
+
+  @ParameterizedTest
+  @DisplayName("Batch create should not change package or independent workflow po lines")
+  @CsvSource({
+    "false, true, true",
+    "false, true, false",
+    "true, false, true",
+    "true, false, false",
+    "true, true, false"
+  })
+  void batchCreateShouldNotUpdatePoLineWhenPackageOrIndependentWorkflow(
+      boolean isPackage, boolean checkinItems, boolean sameHolding) {
+    String holdingId = UUID.randomUUID().toString();
+    String pieceHoldingId = sameHolding ? holdingId : UUID.randomUUID().toString();
+    PieceBatchCreationHolder holder =
+        createBatchHolder(isPackage, checkinItems, holdingId, pieceHoldingId);
+
+    var updateFuture = pieceCreateFlowPoLineService.updatePoLineBatch(holder, requestContext);
+    var saveFuture =
+        pieceCreateFlowPoLineService.updateLocationsAndSavePoLineBatch(holder, requestContext);
+
+    assertTrue(updateFuture.succeeded());
+    assertTrue(saveFuture.succeeded());
+    assertEquals(holder.getOriginPoLine(), holder.getPoLineToSave());
+    verify(receivingEncumbranceStrategy, never()).processEncumbrances(any(), any(), any());
+    verify(purchaseOrderLineService, never()).saveOrderLine(any(), anyList(), any());
+  }
+
+  @ParameterizedTest
+  @DisplayName("Batch create should save an independent po line with its own locations if its instance changed")
+  @ValueSource(booleans = {true, false})
+  void batchCreateShouldSaveIndependentPoLineWhenInstanceIdChanged(boolean sameHolding) {
+    String holdingId = UUID.randomUUID().toString();
+    String pieceHoldingId = sameHolding ? holdingId : UUID.randomUUID().toString();
+    PieceBatchCreationHolder holder = createBatchHolder(false, true, holdingId, pieceHoldingId);
+    PoLine poLineToSave = holder.getPoLineToSave().withInstanceId(UUID.randomUUID().toString());
+    doReturn(succeededFuture(null))
+        .when(purchaseOrderLineService)
+        .saveOrderLine(any(), anyList(), any());
+
+    var saveFuture =
+        pieceCreateFlowPoLineService.updateLocationsAndSavePoLineBatch(holder, requestContext);
+
+    assertTrue(saveFuture.succeeded());
+    assertEquals(holder.getOriginPoLine().getLocations(), poLineToSave.getLocations());
+    verify(purchaseOrderLineService)
+        .saveOrderLine(poLineToSave, poLineToSave.getLocations(), requestContext);
+  }
+
+  @Test
+  @DisplayName("Batch create should update cost and location quantities of a synchronized po line")
+  void batchCreateShouldUpdatePoLineWhenSynchronizedWorkflow() {
+    String holdingId = UUID.randomUUID().toString();
+    PieceBatchCreationHolder holder = createBatchHolder(false, false, holdingId, holdingId);
+    doReturn(succeededFuture(null))
+        .when(receivingEncumbranceStrategy)
+        .processEncumbrances(any(), any(), any());
+    doReturn(succeededFuture(null))
+        .when(purchaseOrderLineService)
+        .saveOrderLine(any(), anyList(), any());
+
+    var updateFuture = pieceCreateFlowPoLineService.updatePoLineBatch(holder, requestContext);
+    var saveFuture =
+        pieceCreateFlowPoLineService.updateLocationsAndSavePoLineBatch(holder, requestContext);
+
+    assertTrue(updateFuture.succeeded());
+    assertTrue(saveFuture.succeeded());
+    PoLine poLineToSave = holder.getPoLineToSave();
+    assertEquals(4, poLineToSave.getCost().getQuantityPhysical());
+    assertEquals(1, poLineToSave.getLocations().size());
+    assertEquals(4, poLineToSave.getLocations().getFirst().getQuantityPhysical());
+    assertEquals(4, poLineToSave.getLocations().getFirst().getQuantity());
+    verify(receivingEncumbranceStrategy, times(3)).processEncumbrances(any(), any(), any());
+    verify(purchaseOrderLineService)
+        .saveOrderLine(poLineToSave, poLineToSave.getLocations(), requestContext);
+  }
+
+  private PieceBatchCreationHolder createBatchHolder(
+      boolean isPackage, boolean checkinItems, String poLineHoldingId, String pieceHoldingId) {
+    String orderId = UUID.randomUUID().toString();
+    String lineId = UUID.randomUUID().toString();
+    List<Piece> pieces =
+        Stream.generate(
+                () ->
+                    new Piece()
+                        .withPoLineId(lineId)
+                        .withHoldingId(pieceHoldingId)
+                        .withFormat(Piece.Format.PHYSICAL))
+            .limit(3)
+            .toList();
+    PoLine poLine =
+        new PoLine()
+            .withId(lineId)
+            .withPurchaseOrderId(orderId)
+            .withIsPackage(isPackage)
+            .withCheckinItems(checkinItems)
+            .withOrderFormat(PoLine.OrderFormat.PHYSICAL_RESOURCE)
+            .withPhysical(
+                new Physical()
+                    .withCreateInventory(Physical.CreateInventory.INSTANCE_HOLDING_ITEM))
+            .withLocations(
+                List.of(
+                    new Location()
+                        .withHoldingId(poLineHoldingId)
+                        .withQuantityPhysical(1)
+                        .withQuantity(1)))
+            .withCost(
+                new Cost().withQuantityPhysical(1).withListUnitPrice(1d).withCurrency("USD"));
+    PieceBatchCreationHolder holder =
+        new PieceBatchCreationHolder()
+            .withPieceToCreate(new PieceCollection().withPieces(pieces))
+            .withCreateItem(true);
+    holder.withOrderInformation(
+        new PurchaseOrder().withId(orderId).withWorkflowStatus(OPEN), poLine);
+    return holder;
   }
 
   @ParameterizedTest

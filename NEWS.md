@@ -7,6 +7,7 @@
 
 ### Bug fixes
 * [MODORDSTOR-535](https://folio-org.atlassian.net/browse/MODORDSTOR-535) - PO line cannot be opened after EDIFACT export: update acq-models for `lastExport` and `exportTransmissionMethod`, bump `orders` to 13.1 and `orders.export-history` to 1.1
+* [MODORDERS-1498](https://folio-org.atlassian.net/browse/MODORDERS-1498) - Do not update PO line locations when pieces are created in batch for package or independent workflow PO lines
 
 ### Tech debts
 * Remove unused .github/workflows/buildMaven.yml Jenkinsfile-disabled
