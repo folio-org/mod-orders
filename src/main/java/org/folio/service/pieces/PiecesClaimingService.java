@@ -20,7 +20,9 @@ import org.folio.rest.jaxrs.model.Error;
 import org.folio.rest.jaxrs.model.Errors;
 import org.folio.rest.jaxrs.model.Parameter;
 import org.folio.rest.jaxrs.model.Piece;
-import org.folio.service.caches.ExportConfigsCache;
+import org.folio.rest.jaxrs.model.PoLine;
+import org.folio.rest.jaxrs.model.PurchaseOrder;
+import org.folio.service.dataexport.ExportConfigsRetriever;
 import org.folio.service.orders.PurchaseOrderLineService;
 import org.folio.service.orders.PurchaseOrderStorageService;
 import org.folio.service.organization.OrganizationService;
@@ -29,11 +31,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.NoSuchElementException;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -47,7 +49,6 @@ import static org.folio.orders.utils.HelperUtils.collectResultsOnSuccess;
 import static org.folio.orders.utils.ResourcePathResolver.DATA_EXPORT_SPRING_CREATE_JOB;
 import static org.folio.orders.utils.ResourcePathResolver.resourcesPath;
 import static org.folio.rest.core.exceptions.ErrorCodes.CANNOT_FIND_PIECES_WITH_LATE_STATUS_TO_PROCESS;
-import static org.folio.rest.core.exceptions.ErrorCodes.CANNOT_FIND_PIECE_BY_ID;
 import static org.folio.rest.core.exceptions.ErrorCodes.CANNOT_SEND_CLAIMS_PIECE_IDS_ARE_EMPTY;
 import static org.folio.rest.core.exceptions.ErrorCodes.UNABLE_TO_GENERATE_CLAIMS_FOR_ORG_NO_INTEGRATION_DETAILS;
 import static org.folio.rest.jaxrs.model.ClaimingPieceResult.Status.SUCCESS;
@@ -62,7 +63,7 @@ public class PiecesClaimingService {
   private static final String VENDOR_CODE_PARAMETER = "vendorCode";
   private static final String PIECE_ID_PARAMETER = "pieceId";
 
-  private final ExportConfigsCache exportConfigsCache;
+  private final ExportConfigsRetriever exportConfigsRetriever;
   private final PieceStorageService pieceStorageService;
   private final PurchaseOrderLineService purchaseOrderLineService;
   private final PurchaseOrderStorageService purchaseOrderStorageService;
@@ -97,9 +98,7 @@ public class PiecesClaimingService {
         return resolveConfigs(claimPieces, requestContext)
           .compose(claimConfigs -> {
             validateConfigs(claimingCollection, claimConfigs);
-            var latePieceIds = claimPieces.stream().map(ClaimPiece::pieceId).distinct().toList();
-            return pieceUpdateFlowManager.isOperationRestricted(latePieceIds, requestContext)
-              .compose(v -> updatePiecesAndCreateJobs(claimingCollection, claimPieces, claimConfigs.claimJobs(), requestContext));
+            return updatePiecesAndCreateJobs(claimingCollection, claimPieces, claimConfigs.claimJobs(), requestContext);
           });
       })
       .onFailure(t -> log.error("sendClaims:: Failed send claims: {}", JsonObject.mapFrom(claimingCollection).encodePrettily(), t));
@@ -113,42 +112,47 @@ public class PiecesClaimingService {
           log.info("loadClaimPieces:: No pieces are found by piece ids, pieceIds: {}", pieceIds);
           return Future.succeededFuture(List.of());
         }
-        var uniquePiecePoLinePairs = pieces.stream()
-          .filter(Objects::nonNull).filter(piece -> Objects.nonNull(piece.getId()) && Objects.nonNull(piece.getPoLineId()))
-          .map(piece -> Pair.of(piece.getPoLineId(), piece.getId())).distinct()
-          .toList();
-        log.info("loadClaimPieces:: Prepared unique piece-poLine pairs, pairs: {}", uniquePiecePoLinePairs);
-        return collectResultsOnSuccess(createClaimPieceFutures(pieces, uniquePiecePoLinePairs, requestContext))
-          .map(claimPieces -> claimPieces.stream().filter(Objects::nonNull).distinct().toList());
+        var latePieces = pieces.stream().filter(PiecesClaimingService::isLatePieceWithPoLine).distinct().toList();
+        log.info("loadClaimPieces:: Found late pieces: {}, ignored pieces: {}", latePieces.size(), pieces.size() - latePieces.size());
+        return latePieces.isEmpty() ? Future.succeededFuture(List.of()) : createClaimPieces(latePieces, requestContext);
       });
   }
 
-  private List<Future<ClaimPiece>> createClaimPieceFutures(List<Piece> pieces, List<Pair<String, String>> uniquePiecePoLinePairs,
-                                                           RequestContext requestContext) {
-    var claimPieceFutures = new ArrayList<Future<ClaimPiece>>();
-    uniquePiecePoLinePairs.forEach(piecePoLinePairs -> {
-      var foundPiece = pieces.stream()
-        .filter(Objects::nonNull).filter(piece -> Objects.nonNull(piece.getId())).filter(piece -> piece.getId().equals(piecePoLinePairs.getRight()))
-        .findFirst().orElseThrow(() -> new NoSuchElementException(String.format(CANNOT_FIND_PIECE_BY_ID.getDescription(), piecePoLinePairs.getRight())));
-      claimPieceFutures.add(createClaimPiece(piecePoLinePairs, foundPiece, requestContext));
-    });
-    return claimPieceFutures;
+  private static boolean isLatePieceWithPoLine(Piece piece) {
+    return piece != null && piece.getId() != null && piece.getPoLineId() != null && piece.getReceivingStatus() == LATE;
   }
 
-  private Future<ClaimPiece> createClaimPiece(Pair<String, String> piecePoLinePairs, Piece piece, RequestContext requestContext) {
-    if (!piece.getReceivingStatus().equals(LATE)) {
-      log.info("createClaimPiece:: Ignoring processing of a piece not in LATE state, piece id: {}", piece.getId());
-      return Future.succeededFuture();
-    }
-    return purchaseOrderLineService.getOrderLineById(piecePoLinePairs.getLeft(), requestContext)
-      .compose(poLine -> purchaseOrderStorageService.getPurchaseOrderById(poLine.getPurchaseOrderId(), requestContext)
-        .compose(purchaseOrder -> organizationService.getVendorById(purchaseOrder.getVendor(), requestContext))
-        .map(vendor -> {
-          if (Objects.nonNull(vendor) && Boolean.TRUE.equals(vendor.getIsVendor())) {
-            return new ClaimPiece(vendor, piecePoLinePairs.getRight(), poLine.getAcquisitionMethod());
-          }
-          return null;
-        }));
+  /**
+   * Loads the PO lines, orders and vendors of all pieces in batches. Pieces whose organization is not a vendor are left out.
+   */
+  private Future<List<ClaimPiece>> createClaimPieces(List<Piece> pieces, RequestContext requestContext) {
+    var poLineIds = pieces.stream().map(Piece::getPoLineId).toList();
+    return purchaseOrderLineService.getOrderLinesMapByIds(poLineIds, requestContext)
+      .compose(poLinesById -> {
+        var orderIds = poLinesById.values().stream().map(PoLine::getPurchaseOrderId).toList();
+        return purchaseOrderStorageService.getPurchaseOrdersMapByIds(orderIds, requestContext)
+          .compose(ordersById -> loadVendorsById(ordersById.values(), requestContext)
+            .map(vendorsById -> pieces.stream()
+              .map(piece -> {
+                var poLine = poLinesById.get(piece.getPoLineId());
+                var vendor = vendorsById.get(ordersById.get(poLine.getPurchaseOrderId()).getVendor());
+                return new ClaimPiece(vendor, piece.getId(), poLine.getAcquisitionMethod());
+              })
+              .filter(claimPiece -> claimPiece.vendor() != null && Boolean.TRUE.equals(claimPiece.vendor().getIsVendor()))
+              .toList()));
+      });
+  }
+
+  private Future<Map<String, Organization>> loadVendorsById(Collection<PurchaseOrder> orders, RequestContext requestContext) {
+    var vendorIds = orders.stream().map(PurchaseOrder::getVendor).distinct().toList();
+    return collectResultsOnSuccess(vendorIds.stream()
+        .map(vendorId -> organizationService.getVendorById(vendorId, requestContext).map(vendor -> Pair.of(vendorId, vendor)))
+        .toList())
+      .map(vendors -> {
+        var vendorsById = new HashMap<String, Organization>();
+        vendors.forEach(vendor -> vendorsById.put(vendor.getLeft(), vendor.getRight()));
+        return vendorsById;
+      });
   }
 
   private Future<ClaimConfigs> resolveConfigs(List<ClaimPiece> claimPieces, RequestContext requestContext) {
@@ -157,7 +161,7 @@ public class PiecesClaimingService {
     log.info("resolveConfigs:: Loading Claims export configs, vendor and acquisition method combinations: {}", piecesByPoLineValues.size());
     var configsFutures = new ArrayList<Future<Pair<List<ClaimPiece>, JsonObject>>>();
     piecesByPoLineValues.forEach((poLineValues, pieces) -> configsFutures.add(
-      exportConfigsCache.loadClaimsConfigsForPoLine(poLineValues.getLeft(), poLineValues.getRight(), requestContext)
+      exportConfigsRetriever.getClaimsConfigsForPoLine(poLineValues.getLeft(), poLineValues.getRight(), requestContext)
         .map(configs -> Pair.of(pieces, configs))));
     return collectResultsOnSuccess(configsFutures).map(PiecesClaimingService::groupPiecesByConfig);
   }

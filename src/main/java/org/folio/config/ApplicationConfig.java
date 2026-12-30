@@ -30,7 +30,6 @@ import org.folio.service.TagService;
 import org.folio.service.UserService;
 import org.folio.service.batch.BatchTrackingService;
 import org.folio.service.caches.CommonSettingsCache;
-import org.folio.service.caches.ExportConfigsCache;
 import org.folio.service.caches.InventoryCache;
 import org.folio.service.consortium.ConsortiumUserTenantService;
 import org.folio.service.dataexport.ExportConfigsRetriever;
@@ -203,11 +202,6 @@ public class ApplicationConfig {
   @Bean
   CommonSettingsCache configurationEntriesCache(CommonSettingsRetriever commonSettingsRetriever) {
     return new CommonSettingsCache(commonSettingsRetriever);
-  }
-
-  @Bean
-  ExportConfigsCache exportConfigsCache(ExportConfigsRetriever exportConfigsRetriever) {
-    return new ExportConfigsCache(exportConfigsRetriever);
   }
 
   @Bean

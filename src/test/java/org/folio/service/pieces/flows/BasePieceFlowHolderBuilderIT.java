@@ -14,6 +14,7 @@ import static org.folio.service.inventory.InventoryItemManager.ITEM_HOLDINGS_REC
 import static org.folio.service.inventory.InventoryItemManager.ITEM_STATUS;
 import static org.folio.service.inventory.InventoryItemManager.ITEM_STATUS_NAME;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -142,6 +143,28 @@ public class BasePieceFlowHolderBuilderIT {
     // Then
     assertEquals(purchaseOrder.getId(), holder.getPurchaseOrderToSave().getId());
     assertEquals(lineId, holder.getOrderLineId());
+  }
+
+  @Test
+  void shouldUpdateHoldersWithOrderInformationInOneBatch() {
+    var purchaseOrder = new PurchaseOrder().withId(UUID.randomUUID().toString()).withWorkflowStatus(PurchaseOrder.WorkflowStatus.OPEN);
+    var poLine1 = new PoLine().withId(UUID.randomUUID().toString()).withPurchaseOrderId(purchaseOrder.getId());
+    var poLine2 = new PoLine().withId(UUID.randomUUID().toString()).withPurchaseOrderId(purchaseOrder.getId());
+    var holder1 = new PieceUpdateHolder().withPieceToUpdate(new Piece().withPoLineId(poLine1.getId()));
+    var holder2 = new PieceUpdateHolder().withPieceToUpdate(new Piece().withPoLineId(poLine2.getId()));
+    when(purchaseOrderLineService.getOrderLinesMapByIds(List.of(poLine1.getId(), poLine2.getId()), requestContext))
+      .thenReturn(succeededFuture(Map.of(poLine1.getId(), poLine1, poLine2.getId(), poLine2)));
+    when(purchaseOrderStorageService.getPurchaseOrdersMapByIds(List.of(purchaseOrder.getId(), purchaseOrder.getId()), requestContext))
+      .thenReturn(succeededFuture(Map.of(purchaseOrder.getId(), purchaseOrder)));
+
+    var result = basePieceFlowHolderBuilder.updateHoldersWithOrderInformation(List.of(holder1, holder2), requestContext);
+
+    assertTrue(result.succeeded());
+    assertEquals(purchaseOrder.getId(), holder1.getOriginPurchaseOrder().getId());
+    assertEquals(purchaseOrder.getId(), holder2.getOriginPurchaseOrder().getId());
+    // Lines of the same order must not share the order object
+    assertEquals(List.of(poLine1), holder1.getOriginPurchaseOrder().getPoLines());
+    assertEquals(List.of(poLine2), holder2.getOriginPurchaseOrder().getPoLines());
   }
 
   @Test
