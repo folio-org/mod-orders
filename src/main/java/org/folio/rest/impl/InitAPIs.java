@@ -7,6 +7,9 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.folio.config.ApplicationConfig;
 import org.folio.dbschema.ObjectMapperTool;
+import org.folio.kafka.SimpleConfigurationReader;
+import org.folio.kafka.filtering.TenantEntitlementFilterProperties;
+import org.folio.kafka.services.ModuleIdResolver;
 import org.folio.rest.resource.interfaces.InitAPI;
 import org.folio.spring.SpringContextUtil;
 import org.folio.verticle.CancelledJobExecutionConsumerVerticle;
@@ -42,6 +45,7 @@ public class InitAPIs implements InitAPI {
   @Override
   public void init(Vertx vertx, Context context, Handler<AsyncResult<Boolean>> resultHandler) {
     vertx.executeBlocking(() -> {
+        checkModuleVersion();
         SerializationConfig serializationConfig = ObjectMapperTool.getMapper().getSerializationConfig();
         DeserializationConfig deserializationConfig = ObjectMapperTool.getMapper().getDeserializationConfig();
 
@@ -85,6 +89,14 @@ public class InitAPIs implements InitAPI {
 
   private <T> String getVerticleName(VerticleFactory verticleFactory, Class<T> clazz) {
     return verticleFactory.prefix() + ":" + clazz.getName();
+  }
+
+  private void checkModuleVersion() {
+    if (TenantEntitlementFilterProperties.isEnabled()
+      && SimpleConfigurationReader.getValue(ModuleIdResolver.MODULE_VERSION, null) == null) {
+      throw new IllegalStateException(ModuleIdResolver.MODULE_VERSION + " must be set to the exact module version, the same as "
+        + "in the sidecar, when the Kafka tenant filter is enabled");
+    }
   }
 
   private void initJavaMoney() {

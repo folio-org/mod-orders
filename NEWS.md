@@ -4,6 +4,7 @@
 * [MODORDERS-1463](https://folio-org.atlassian.net/browse/MODORDERS-1463) - Bump acquisition-methods interfaces to 1.1 for the deprecated flag
 * [MODORDERS-1486](https://folio-org.atlassian.net/browse/MODORDERS-1486) - Order import jobs hanging indefinitely
 * [MODORDERS-1491](https://folio-org.atlassian.net/browse/MODORDERS-1491) - Select the Claims integrations through `GET /data-export-spring/effective-configs` and send each integration only its own pieces, requires `data-export-spring` 2.1
+* [MODORDERS-1479](https://folio-org.atlassian.net/browse/MODORDERS-1479) - Support several module versions in one cluster: version-specific Kafka consumer groups and tenant filtering, set the `MODULE_VERSION` environment variable to use the filter
 
 ### Bug fixes
 * [MODORDSTOR-535](https://folio-org.atlassian.net/browse/MODORDSTOR-535) - PO line cannot be opened after EDIFACT export: update acq-models for `lastExport` and `exportTransmissionMethod`, bump `orders` to 13.1 and `orders.export-history` to 1.1

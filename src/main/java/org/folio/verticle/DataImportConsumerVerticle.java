@@ -10,10 +10,11 @@ import org.folio.kafka.GlobalLoadSensor;
 import org.folio.kafka.KafkaConfig;
 import org.folio.kafka.KafkaConsumerWrapper;
 import org.folio.kafka.KafkaTopicNameHelper;
+import org.folio.kafka.OffsetResetStrategy;
 import org.folio.kafka.ProcessRecordErrorHandler;
 import org.folio.kafka.SubscriptionDefinition;
+import org.folio.kafka.services.ModuleIdResolver;
 import org.folio.processing.events.EventManager;
-import org.folio.processing.events.utils.PomReaderUtil;
 import org.folio.rest.tools.utils.ModuleName;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -68,6 +69,7 @@ public class DataImportConsumerVerticle extends AbstractVerticle {
     LOGGER.debug("DataImportConsumerVerticle :: start");
     EventManager.registerKafkaEventPublisher(kafkaConfig, vertx, maxDistributionNumber);
 
+    var moduleId = ModuleIdResolver.resolve("mod-orders", ModuleName.getModuleVersion());
     List<Future<Void>> futures = new ArrayList<>();
 
     getEvents().forEach(event -> {
@@ -84,18 +86,13 @@ public class DataImportConsumerVerticle extends AbstractVerticle {
         .subscriptionDefinition(subscriptionDefinition)
         .processRecordErrorHandler(getErrorHandler())
         .groupInstanceId(getClass().getSimpleName() + "-" + UUID.randomUUID())
+        .autoOffsetReset(OffsetResetStrategy.EARLIEST)
         .build();
 
-      futures.add(consumerWrapper.start(getHandler(),
-        constructModuleName() + "_" + getClass().getSimpleName()));
+      futures.add(consumerWrapper.start(getHandler(), moduleId, moduleId));
     });
 
     Future.all(futures).onComplete(ar -> startPromise.complete());
-  }
-
-  public static String constructModuleName() {
-    return PomReaderUtil.INSTANCE.constructModuleVersionAndVersion(ModuleName.getModuleName(),
-      ModuleName.getModuleVersion());
   }
 
   public AsyncRecordHandler<String, String> getHandler() {

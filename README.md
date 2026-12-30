@@ -95,56 +95,56 @@ Upon receiving a request to receive resources, it does the following:
 * Prepare [response](https://github.com/folio-org/acq-models/blob/master/mod-orders/schemas/receivingResults.json) to the client taking into account any error happened processing particular piece record.
 
 Sample of the requests:
-  * Request to receive pieces for 2 PO Lines
-    ```json
-    {
-      "toBeReceived": [
-        {
-          "poLineId": "0804ddec-6545-404a-b54d-a693f505681d",
-          "received": 1,
-          "receivedItems": [
-            {
-              "barcode": "0987654111",
-              "itemStatus": "Received",
-              "locationId": "fcd64ce1-6995-48f0-840e-89ffa2288371",
-              "pieceId": "cb9b0468-f2b4-4a13-b64c-662c4c9ec3ed"
-            }
-          ]
-        },
-        {
-          "poLineId": "7f0c4975-885e-47d5-8d5a-793dffbba9b2",
-          "received": 1,
-          "receivedItems": [
-            {
-              "barcode": "0987654333",
-              "itemStatus": "In transit",
-              "locationId": "758258bc-ecc1-41b8-abca-f7b610822ffd",
-              "pieceId": "20241b8c-9076-4cf5-817b-f2c1e2cb242f"
-            }
-          ]
-        }
-      ],
-      "totalRecords": 2
-    }
-    ```
-  * Request to move a received piece back to `Expected`
-    ```json
-    {
-      "toBeReceived": [
-        {
-          "poLineId": "f217a5c2-2c56-4d05-9412-a96cfc8e52de",
-          "received": 1,
-          "receivedItems": [
-            {
-              "itemStatus": "On order",
-              "pieceId": "56fbfde4-6335-4dd7-9a03-d100821f1d18"
-            }
-          ]
-        }
-      ],
-      "totalRecords": 1
-    }
-    ```
+* Request to receive pieces for 2 PO Lines
+  ```json
+  {
+    "toBeReceived": [
+      {
+        "poLineId": "0804ddec-6545-404a-b54d-a693f505681d",
+        "received": 1,
+        "receivedItems": [
+          {
+            "barcode": "0987654111",
+            "itemStatus": "Received",
+            "locationId": "fcd64ce1-6995-48f0-840e-89ffa2288371",
+            "pieceId": "cb9b0468-f2b4-4a13-b64c-662c4c9ec3ed"
+          }
+        ]
+      },
+      {
+        "poLineId": "7f0c4975-885e-47d5-8d5a-793dffbba9b2",
+        "received": 1,
+        "receivedItems": [
+          {
+            "barcode": "0987654333",
+            "itemStatus": "In transit",
+            "locationId": "758258bc-ecc1-41b8-abca-f7b610822ffd",
+            "pieceId": "20241b8c-9076-4cf5-817b-f2c1e2cb242f"
+          }
+        ]
+      }
+    ],
+    "totalRecords": 2
+  }
+  ```
+* Request to move a received piece back to `Expected`
+  ```json
+  {
+    "toBeReceived": [
+      {
+        "poLineId": "f217a5c2-2c56-4d05-9412-a96cfc8e52de",
+        "received": 1,
+        "receivedItems": [
+          {
+            "itemStatus": "On order",
+            "pieceId": "56fbfde4-6335-4dd7-9a03-d100821f1d18"
+          }
+        ]
+      }
+    ],
+    "totalRecords": 1
+  }
+  ```
 
 Note: receiving might lead to Order's workflow status update (see [MODORDERS-218](https://issues.folio.org/browse/MODORDERS-218) for more details)
 
@@ -161,6 +161,30 @@ during tenant init, mod-orders creates producer with numPartitions which can be 
 * DI_ORDER_CREATED_PARTITIONS
 * DI_PENDING_ORDER_CREATED_PARTITIONS
 Default value is 1
+
+### Kafka consumers in a mixed-version deployment
+Several versions of the module can run in one cluster, each serving its own tenants. The consumer groups contain the exact
+module id (`mod-orders-<MODULE_VERSION>`), so every version receives all events, and with the tenant filter enabled it
+processes only the events of the tenants entitled to it. The events must have the `x-okapi-tenant` or `folio.tenantId` header.
+
+| Consumer                   | Consumer group                                                                          |
+|----------------------------|-----------------------------------------------------------------------------------------|
+| Data import events         | `<event type>.<module id>`                                                              |
+| Cancelled data import jobs | `DI_JOB_CANCELLED.<module id>-<random UUID>`, every module instance receives all events |
+
+A new module version starts with new consumer groups. All consumers use `earliest`, so a new group also reads the events
+that are still retained in the topics. A repeated order creation event is skipped by the source record id stored in the
+`processed_records` table.
+
+| Environment variable                                       | Default value          | Description                                                                                                                                                                                                                                                  |
+|------------------------------------------------------------|------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `MODULE_VERSION`                                           | Version from `pom.xml` | Exact module version including the CI build number. Must exactly match the `MODULE_VERSION` of the associated sidecar. The default has no build number, so the variable is required when the tenant filter is enabled: the module does not start without it. |
+| `OKAPI_URL`                                                | `http://okapi:9130`    | URL of the sidecar container, used to look up the entitled tenants.                                                                                                                                                                                          |
+| `KAFKA_TENANT_FILTER_ENABLED`                              | `false`                | Set to `true` to enable tenant-aware Kafka filtering.                                                                                                                                                                                                        |
+| `KAFKA_TENANT_FILTER_TENANT_DISABLED_STRATEGY`             | `SKIP`                 | Strategy applied when a message's tenant is not entitled to this module version. Supported values: `ACCEPT`, `SKIP`, `FAIL`.                                                                                                                                 |
+| `KAFKA_TENANT_FILTER_ALL_TENANTS_DISABLED_STRATEGY`        | `FAIL`                 | Strategy applied when no tenants are entitled to this module version. Must be set to `SKIP` in mixed-version environments.                                                                                                                                   |
+| `KAFKA_TENANT_FILTER_ENTITLEMENT_REFRESH_INTERVAL_SECONDS` | `900`                  | Interval, in seconds, for refreshing the entitlement cache from the sidecar.                                                                                                                                                                                 |
+| `KAFKA_TENANT_FILTER_ENTITLEMENT_LOOKUP_TIMEOUT_SECONDS`   | `5`                    | Timeout, in seconds, for an entitlement lookup request to the sidecar.                                                                                                                                                                                       |
 
 ### Issue tracker
 

@@ -15,6 +15,7 @@ import org.folio.TestConfig;
 import org.folio.kafka.KafkaConfig;
 import org.folio.kafka.KafkaTopicNameHelper;
 import org.folio.kafka.headers.FolioKafkaHeaders;
+import org.folio.kafka.services.ModuleIdResolver;
 import org.folio.rest.jaxrs.model.Event;
 import org.folio.service.caches.CancelledJobsIdsCache;
 import org.junit.After;
@@ -56,6 +57,7 @@ public class CancelledJobExecutionConsumerVerticleIT {
   public static void beforeAll() {
     vertx = Vertx.vertx();
     TestConfig.startKafkaMockServer();
+    System.setProperty(ModuleIdResolver.MODULE_VERSION, TestConfig.MODULE_VERSION);
   }
 
   @AfterClass
