@@ -2474,6 +2474,30 @@
       {
         "name": "KAFKA_PORT",
         "value": "9092"
+      },
+      {
+        "name": "KAFKA_TENANT_FILTER_ENABLED",
+        "value": "false"
+      },
+      {
+        "name": "KAFKA_TENANT_FILTER_TENANT_DISABLED_STRATEGY",
+        "value": "SKIP"
+      },
+      {
+        "name": "KAFKA_TENANT_FILTER_ALL_TENANTS_DISABLED_STRATEGY",
+        "value": "FAIL"
+      },
+      {
+        "name": "KAFKA_TENANT_FILTER_ENTITLEMENT_REFRESH_INTERVAL_SECONDS",
+        "value": "900"
+      },
+      {
+        "name": "KAFKA_TENANT_FILTER_ENTITLEMENT_LOOKUP_TIMEOUT_SECONDS",
+        "value": "5"
+      },
+      {
+        "name": "OKAPI_URL",
+        "value": "http://okapi:9130"
       }
     ]
   }

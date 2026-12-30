@@ -93,6 +93,7 @@ public class DataImportKafkaHandlerTest {
 
   @AfterEach
   void tearDown() throws Exception {
+    EventManager.clearEventHandlers();
     mocksCloseable.close();
   }
 

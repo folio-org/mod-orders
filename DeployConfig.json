@@ -183,6 +183,41 @@
         "essential": false
       },
       {
+        "name": "KAFKA_TENANT_FILTER_ENABLED",
+        "value": "false",
+        "description": "Enables folio-kafka-wrapper filtering of consumed records by tenant entitlement (library default)",
+        "type": "KAFKA",
+        "essential": false
+      },
+      {
+        "name": "KAFKA_TENANT_FILTER_TENANT_DISABLED_STRATEGY",
+        "value": "SKIP",
+        "description": "Handling of records for a tenant without entitlement (ACCEPT, SKIP, FAIL). Applies when KAFKA_TENANT_FILTER_ENABLED is true",
+        "type": "KAFKA",
+        "essential": false
+      },
+      {
+        "name": "KAFKA_TENANT_FILTER_ALL_TENANTS_DISABLED_STRATEGY",
+        "value": "FAIL",
+        "description": "Handling of records when no tenant is entitled (ACCEPT, SKIP, FAIL). Must be SKIP in mixed-version environments. Applies when KAFKA_TENANT_FILTER_ENABLED is true",
+        "type": "KAFKA",
+        "essential": false
+      },
+      {
+        "name": "KAFKA_TENANT_FILTER_ENTITLEMENT_REFRESH_INTERVAL_SECONDS",
+        "value": "900",
+        "description": "Interval in seconds for refreshing the tenant entitlement list. Applies when KAFKA_TENANT_FILTER_ENABLED is true",
+        "type": "KAFKA",
+        "essential": false
+      },
+      {
+        "name": "KAFKA_TENANT_FILTER_ENTITLEMENT_LOOKUP_TIMEOUT_SECONDS",
+        "value": "5",
+        "description": "Timeout in seconds for a tenant entitlement lookup. Applies when KAFKA_TENANT_FILTER_ENABLED is true",
+        "type": "KAFKA",
+        "essential": false
+      },
+      {
         "name": "KAFKA_EVENTS_CONCURRENCY",
         "value": "4",
         "description": "Number of concurrent consumer threads for general order-events Kafka consumers",
@@ -221,6 +256,20 @@
         "name": "ENV",
         "value": null,
         "description": "Deployment environment identifier, also used as the Kafka environment/topic-naming prefix",
+        "type": "CONFIG",
+        "essential": true
+      },
+      {
+        "name": "OKAPI_URL",
+        "value": null,
+        "description": "Base URL (the module's sidecar on Eureka) for tenant entitlement lookups; used only when KAFKA_TENANT_FILTER_ENABLED is true",
+        "type": "CONFIG",
+        "essential": false
+      },
+      {
+        "name": "MODULE_VERSION",
+        "value": null,
+        "description": "Exact module version including the CI build number, must match the sidecar's MODULE_VERSION. Identifies the Kafka consumer groups and the module id for tenant entitlement lookups. If it is not set, the version from pom.xml is used, but with KAFKA_TENANT_FILTER_ENABLED=true the module does not start",
         "type": "CONFIG",
         "essential": true
       },

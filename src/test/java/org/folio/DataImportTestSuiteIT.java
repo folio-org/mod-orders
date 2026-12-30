@@ -10,6 +10,7 @@ import org.folio.service.dataimport.OrderMappingResultValidatorTest;
 import org.folio.service.dataimport.handlers.CreateOrderEventHandlerIT;
 import org.folio.service.dataimport.handlers.OrderPostProcessingEventHandlerIT;
 import org.folio.verticle.CancelledJobExecutionConsumerVerticleIT;
+import org.folio.verticle.MixedVersionConsumersIT;
 import org.folio.verticle.consumers.DataImportKafkaHandlerTest;
 import org.junit.platform.suite.api.SelectClasses;
 import org.junit.platform.suite.api.Suite;
@@ -25,6 +26,7 @@ import org.junit.platform.suite.api.Suite;
   OrderPostProcessingEventHandlerIT.class,
   VertxFutureRepeaterTest.class,
   CancelledJobExecutionConsumerVerticleIT.class,
+  MixedVersionConsumersIT.class,
   DataImportKafkaHandlerTest.class,
   OrderMappingResultValidatorTest.class
 })

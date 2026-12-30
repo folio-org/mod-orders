@@ -5,9 +5,11 @@ import static org.folio.rest.impl.EventBusContextConfiguration.eventMessages;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import org.folio.kafka.services.ModuleIdResolver;
 import org.folio.rest.RestVerticle;
 import org.folio.rest.impl.MockServer;
 import org.folio.rest.tools.utils.NetworkUtils;
@@ -28,13 +30,14 @@ import io.vertx.core.json.JsonObject;
 
 public final class TestConfig {
 
-  public static final int mockPort = NetworkUtils.nextFreePort();
+  public static final int mockPort = nextFreePort();
   public static final Header X_OKAPI_URL = new Header(TestConstants.OKAPI_URL, "http://localhost:" + mockPort);
 
   private static final String KAFKA_HOST = "KAFKA_HOST";
   private static final String KAFKA_PORT = "KAFKA_PORT";
   private static final String KAFKA_ENV = "ENV";
   private static final String KAFKA_ENV_VALUE = "test-env";
+  public static final String MODULE_VERSION = "1.0.0";
 
   private static MockServer mockServer;
   public static final DockerImageName KAFKA_IMAGE_NAME = DockerImageName.parse("apache/kafka-native:4.2.0");
@@ -43,8 +46,15 @@ public final class TestConfig {
 
   private TestConfig() {}
 
+  public static int nextFreePort() {
+    return ThreadLocalRandom.current().ints(20_000, 30_000)
+      .filter(NetworkUtils::isLocalPortFree)
+      .findFirst()
+      .orElseThrow();
+  }
+
   public static void deployVerticle() throws InterruptedException, ExecutionException, TimeoutException {
-    int okapiPort = NetworkUtils.nextFreePort();
+    int okapiPort = nextFreePort();
     RestAssured.baseURI = "http://localhost:" + okapiPort;
     RestAssured.port = okapiPort;
     RestAssured.enableLoggingOfRequestAndResponseIfValidationFails();
@@ -57,6 +67,7 @@ public final class TestConfig {
     System.setProperty(KAFKA_HOST, kafkaContainer.getHost());
     System.setProperty(KAFKA_PORT, kafkaContainer.getFirstMappedPort() + "");
     System.setProperty(KAFKA_ENV, KAFKA_ENV_VALUE);
+    System.setProperty(ModuleIdResolver.MODULE_VERSION, MODULE_VERSION);
 
     vertx.deployVerticle(RestVerticle.class.getName(), opt).onComplete(res -> {
       if(res.succeeded()) {

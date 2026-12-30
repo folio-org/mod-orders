@@ -28,6 +28,7 @@ import org.apache.kafka.common.serialization.StringSerializer;
 import org.folio.DataImportEventPayload;
 import org.folio.TestConfig;
 import org.folio.kafka.KafkaTopicNameHelper;
+import org.folio.kafka.services.ModuleIdResolver;
 import org.folio.postgres.testing.PostgresTesterContainer;
 import org.folio.processing.events.EventManager;
 import org.folio.rest.RestVerticle;
@@ -37,7 +38,6 @@ import org.folio.rest.jaxrs.model.TenantAttributes;
 import org.folio.rest.jaxrs.model.TenantJob;
 import org.folio.rest.persist.Criteria.Criterion;
 import org.folio.rest.persist.PostgresClient;
-import org.folio.rest.tools.utils.NetworkUtils;
 import org.folio.rest.util.OkapiConnectionParams;
 import org.junit.AfterClass;
 import org.junit.Before;
@@ -78,7 +78,7 @@ public abstract class DiAbstractRestIT {
   private static final String KAFKA_ENV = "ENV";
   protected static final String KAFKA_ENV_VALUE = "test-env";
   public static final String OKAPI_URL_ENV = "OKAPI_URL";
-  private static final int PORT = NetworkUtils.nextFreePort();
+  private static final int PORT = TestConfig.nextFreePort();
   protected static final String OKAPI_URL = "http://localhost:" + PORT;
   private static final String HTTP_PORT = "http.port";
   protected static int port;
@@ -111,6 +111,7 @@ public abstract class DiAbstractRestIT {
     System.setProperty(KAFKA_PORT, kafkaContainer.getFirstMappedPort() + "");
     System.setProperty(KAFKA_ENV, KAFKA_ENV_VALUE);
     System.setProperty(OKAPI_URL_ENV, OKAPI_URL);
+    System.setProperty(ModuleIdResolver.MODULE_VERSION, TestConfig.MODULE_VERSION);
     kafkaProducer = createKafkaProducer();
     runDatabase();
     deployVerticle(context);
@@ -152,7 +153,7 @@ public abstract class DiAbstractRestIT {
 
   private static void deployVerticle(TestContext context) {
     Async async = context.async();
-    port = NetworkUtils.nextFreePort();
+    port = TestConfig.nextFreePort();
     String okapiUrl = "http://localhost:" + port;
     final DeploymentOptions options = new DeploymentOptions()
       .setConfig(new JsonObject()
@@ -160,7 +161,7 @@ public abstract class DiAbstractRestIT {
 
     TenantClient tenantClient = new TenantClient(okapiUrl, TENANT_ID, TOKEN);
     vertx.deployVerticle(RestVerticle.class.getName(), options)
-      .onComplete(res -> postTenant(context, async, tenantClient));
+      .onComplete(context.asyncAssertSuccess(res -> postTenant(context, async, tenantClient)));
   }
 
   protected static void postTenant(TestContext context, Async async, TenantClient tenantClient) {
